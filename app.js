@@ -70,39 +70,6 @@ async function uploadPhoto(file, folder) {
   return sb.storage.from('photos').getPublicUrl(path).data.publicUrl;
 }
 
-/* ---- Оплата на IBAN за стандартом НБУ (bank.gov.ua/qr) ---- */
-function ibanLink(entity, amount, purpose) {
-  const lines = ['BCD', '002', '1', 'UCT', '', entity.name, (entity.iban || '').replace(/\s/g, ''),
-    'UAH' + r2(amount).toFixed(2), entity.tax_id || '', '', '', purpose || S.settings.company?.payment_purpose || 'Оплата за квіткову продукцію', ''];
-  const b64 = btoa(unescape(encodeURIComponent(lines.join('\n')))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  return 'https://bank.gov.ua/qr/' + b64;
-}
-function showIbanModal(entityId, amount, purpose) {
-  const ent = S.entities.find(e => e.id === entityId) || S.entities.find(e => e.shop_id === S.shop) || S.entities[0];
-  if (!ent || !ent.iban) return toast('Додайте ФОП з IBAN у Налаштуваннях', 'err');
-  const m = modal('Оплата на IBAN', `
-    <div class="form">
-      <label class="f">ФОП<select id="ib-e">${opt(S.entities, ent.id)}</select></label>
-      <label class="f">Сума, ₴<input id="ib-a" type="number" step="0.01" value="${r2(amount)}"></label>
-    </div>
-    <div class="qr" id="ib-qr"></div>
-    <div class="small muted" id="ib-info"></div>
-    <div class="row" style="margin-top:10px"><input id="ib-l" class="sp" readonly><button class="p" id="ib-c">Копіювати</button></div>
-    <div class="row" style="margin-top:8px"><button id="ib-t">Копіювати реквізити текстом</button></div>`);
-  const upd = () => {
-    const e = S.entities.find(x => x.id === $('#ib-e', m.el).value); const a = num($('#ib-a', m.el).value);
-    const link = ibanLink(e, a, purpose);
-    $('#ib-l', m.el).value = link; $('#ib-qr', m.el).innerHTML = '';
-    if (window.QRCode) new QRCode($('#ib-qr', m.el), { text: link, width: 200, height: 200 });
-    $('#ib-info', m.el).textContent = `${e.name} · ${e.iban} · ІПН ${e.tax_id || '—'}`;
-    m.text = `Отримувач: ${e.name}\nIBAN: ${e.iban}\nІПН/ЄДРПОУ: ${e.tax_id || ''}\nСума: ${r2(a)} грн\nПризначення: ${purpose || S.settings.company?.payment_purpose || 'Оплата за квіткову продукцію'}\n\nОплатити в один клік: ${link}`;
-  };
-  $('#ib-e', m.el).onchange = upd; $('#ib-a', m.el).oninput = upd;
-  $('#ib-c', m.el).onclick = () => copy($('#ib-l', m.el).value);
-  $('#ib-t', m.el).onclick = () => copy(m.text);
-  upd();
-}
-
 /* ---- Вибір товару з пошуком (для приходу, списання, букетів…) ---- */
 class LineEditor {
   constructor(root, { cols = ['qty'], shop = null, kinds = null, onChange } = {}) {
@@ -153,7 +120,7 @@ LineEditor.T = { qty: 'К-сть', unit_cost: 'Ціна закупки', sale_pr
 async function loadRefs() {
   const [shops, ents, cats, prods, staff, sup, sets] = await Promise.all([
     q(sb.from('shops').select('*').order('name')),
-    q(sb.from('legal_entities').select('id,shop_id,name,tax_id,iban,bank,is_default').order('name')),
+    q(sb.from('legal_entities').select('id,shop_id,name,tax_id,iban,bank,is_default,pay_code').order('name')),
     q(sb.from('categories').select('*').order('sort')),
     q(sb.from('products').select('*').order('name')),
     q(sb.from('profiles').select('*').order('full_name')),
@@ -169,7 +136,7 @@ App.setShop = id => { S.shop = id; localStorage.setItem('crm_shop', id); route()
 
 /* ---- Розмітка ---- */
 const NAV = [
-  ['', '🏠', 'Головна', 'all'], ['pos', '🧾', 'Каса', 'sell'], ['orders', '📅', 'Замовлення', 'all'], ['bouquets', '💐', 'Букети', 'sell'],
+  ['', '🏠', 'Головна', 'all'], ['inbox', '💬', 'Переписки', 'sell'], ['pos', '🧾', 'Каса', 'sell'], ['orders', '📅', 'Замовлення', 'all'], ['bouquets', '💐', 'Букети', 'sell'],
   ['stock', '📦', 'Склад', 'sell'], ['products', '🌹', 'Товари', 'sell'], ['clients', '👥', 'Клієнти', 'sell'],
   ['finance', '💰', 'Фінанси', 'sell'], ['analytics', '📊', 'Аналітика', 'sell'], ['marketing', '📣', 'Маркетинг', 'sell'],
   ['import', '⬆️', 'Імпорт', 'owner'], ['settings', '⚙️', 'Налаштування', 'owner'],
@@ -189,7 +156,7 @@ function shell() {
       ${nav.map(n => `<a href="#/${n[0]}" class="${cur === n[0] ? 'on' : ''}">${n[1]} ${n[2]}</a>`).join('')}
       <div class="me">${esc(S.profile.full_name)} · ${ROLE[S.profile.role]}<br><a href="#" onclick="App.logout();return false" style="padding:4px 0">Вийти</a></div></nav>
     <main><div class="topbar">${shopSel}<button class="s" onclick="App.menu()">☰</button></div><div id="page"></div></main>
-    <nav class="bottom">${nav.filter(n => ['', 'pos', 'orders', 'stock', 'clients'].includes(n[0])).map(n => `<a href="#/${n[0]}" class="${cur === n[0] ? 'on' : ''}"><span>${n[1]}</span>${n[2]}</a>`).join('')}
+    <nav class="bottom">${nav.filter(n => ['', 'inbox', 'pos', 'orders', 'clients'].includes(n[0])).map(n => `<a href="#/${n[0]}" class="${cur === n[0] ? 'on' : ''}"><span>${n[1]}</span>${n[2]}</a>`).join('')}
       <a href="#" onclick="App.menu();return false"><span>☰</span>Ще</a></nav></div>`;
 }
 App.menu = () => {
@@ -247,7 +214,8 @@ async function boot() {
   S.profile = prof;
   await loadRefs();
   if (!S.shops.length && isOwner()) { location.hash = '#/settings'; }
-  route();
+  await route();
+  Notify.start();
 }
 
 /* ===== Головна ===== */
@@ -289,10 +257,11 @@ function nextOccurrence(iso) {
 PAGES.settings = {
   tab: 'shops',
   async render(el) {
-    const tabs = { shops: 'Магазини', entities: 'ФОП / реквізити', staff: 'Персонал', suppliers: 'Постачальники', store: 'Онлайн-вітрина', other: 'Інше' };
+    const tabs = { shops: 'Магазини', entities: 'ФОП / реквізити', staff: 'Персонал', channels: 'Переписки і помічник', suppliers: 'Постачальники', store: 'Онлайн-вітрина', other: 'Інше' };
     el.innerHTML = `<h1>Налаштування</h1><div class="tabs">${Object.entries(tabs).map(([k, v]) => `<button class="${this.tab === k ? 'on' : ''}" onclick="PAGES.settings.tab='${k}';route()">${v}</button>`).join('')}</div><div id="st"></div>`;
     const box = $('#st', el);
     await loadRefs();
+    if (this.tab === 'channels') return PAGES.channelsSettings(box);
     if (this.tab === 'shops') {
       box.innerHTML = `<div class="card"><table><tr><th>Назва</th><th>Адреса</th><th>Телефон</th><th>Instagram</th><th></th></tr>
         ${S.shops.map(s => `<tr><td>${esc(s.name)}</td><td>${esc(s.address)}</td><td>${esc(s.phone)}</td><td>${esc(s.instagram)}</td><td><button class="s" onclick="PAGES.settings.editRow('shops','${s.id}')">✎</button></td></tr>`).join('')}</table>
@@ -345,7 +314,7 @@ PAGES.settings = {
   },
   FIELDS: {
     shops: [['name', 'Назва'], ['address', 'Адреса'], ['phone', 'Телефон'], ['instagram', 'Instagram'], ['work_hours', 'Графік']],
-    legal_entities: [['name', 'Назва (ФОП Прізвище Ім\'я По батькові)'], ['tax_id', 'ІПН / ЄДРПОУ'], ['iban', 'IBAN'], ['bank', 'Банк'], ['shop_id', 'Магазин', 'shop'], ['is_default', 'Основний для магазину', 'bool'], ['checkbox_license_key', 'Checkbox: ключ ліцензії каси (необов\'язково)', 'secret'], ['checkbox_pin', 'Checkbox: PIN касира', 'secret']],
+    legal_entities: [['name', 'Назва (ФОП Прізвище Ім\'я По батькові)'], ['tax_id', 'ІПН / ЄДРПОУ'], ['iban', 'IBAN'], ['bank', 'Банк'], ['pay_code', 'Літера для коротких посилань (y / k)'], ['shop_id', 'Магазин', 'shop'], ['is_default', 'Основний для магазину', 'bool'], ['checkbox_license_key', 'Checkbox: ключ ліцензії каси (необов\'язково)', 'secret'], ['checkbox_pin', 'Checkbox: PIN касира', 'secret']],
     suppliers: [['name', 'Назва'], ['country', 'Країна'], ['phone', 'Телефон'], ['order_days', 'Дні замовлення / доставки'], ['notes', 'Нотатки']],
   },
   async editRow(table, id) {

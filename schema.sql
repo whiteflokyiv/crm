@@ -815,3 +815,7 @@ on conflict (name) do nothing;
 insert into expense_categories (name) values
   ('Оренда'),('Зарплата'),('Доставка/кур''єр'),('Реклама'),('Бухгалтер'),('Податки'),('Комунальні'),('Логістика імпорту'),('Інше')
 on conflict (name) do nothing;
+
+-- посилання на документи Flora24 при перенесенні історії
+alter table sales add column if not exists external_ref text;
+alter table orders add column if not exists external_ref text;
