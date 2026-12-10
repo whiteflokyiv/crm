@@ -211,7 +211,7 @@ tr.click{cursor:pointer} tr.click:hover>td{background:#FAF8FB}
 .nbadge.urg{background:var(--rose)}
 .bottom a .nbadge{position:absolute;top:2px;right:16%;margin:0}
 #urgbar{display:flex;align-items:center;gap:8px;background:var(--rose-soft);color:#A3224F;border:1px solid #F5C6D8;border-radius:12px;padding:10px 14px;margin-bottom:14px;text-decoration:none;font-weight:600}
-.inbox{display:grid;grid-template-columns:300px minmax(0,1fr) 330px;gap:12px;height:calc(100vh - 132px);min-height:520px}
+.inbox{display:grid;grid-template-columns:340px minmax(0,1fr) 330px;gap:12px;height:calc(100vh - 132px);min-height:520px}
 .inbox>.card{padding:12px;min-height:0;display:flex;flex-direction:column}
 .ib-list{overflow:hidden}
 .ib-list #ibl{overflow:auto;flex:1;margin:0 -6px;padding:0 6px}
@@ -221,16 +221,53 @@ tr.click{cursor:pointer} tr.click:hover>td{background:#FAF8FB}
 .ib-item:hover{background:#FAF8FB}
 .ib-item.on{background:var(--line-2)}
 .ib-item .bd{flex:1;min-width:0}
-.ib-item.urg .av{box-shadow:0 0 0 2px #fff,0 0 0 4px var(--rose)}
 .ib-item .nbadge{position:absolute;right:8px;bottom:9px}
+.ib-dot{position:absolute;right:12px;bottom:14px;width:9px;height:9px;border-radius:50%;background:var(--rose)}
 .ib-prev{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:26px;color:var(--ink-2)}
 .ib-item.wait .ib-prev{color:var(--ink);font-weight:550}
-.av{width:38px;height:38px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-weight:650;font-size:15px;background:#EFEAF2;color:#5D5364;position:relative}
-.av .ic{position:absolute;right:-3px;bottom:-3px;width:17px;height:17px;padding:2.5px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px var(--line)}
-.av.instagram{background:var(--rose-soft);color:#B02A5E}
-.av.telegram{background:#E5F0FA;color:#2563A8}
-.av.viber{background:#EEE9FB;color:#6240B5}
-.av.facebook{background:#E7EEFB;color:#2F5AA8}
+.ib-why{color:#B02A5E;padding-right:22px}
+/* фільтри списку: усі кнопки видно одразу, без прихованої прокрутки */
+.ib-filter,.ib-chf{flex-wrap:wrap;overflow:visible;padding-bottom:0}
+.ib-filter{margin:9px 0 7px}
+.ib-chf{margin:0 0 9px}
+.ib-chf button{min-height:28px;padding:0 10px 0 8px;font-size:12.5px;gap:6px;max-width:100%}
+.ib-chf button[data-c=""]{padding:0 10px}
+.ib-chf button span{overflow:hidden;text-overflow:ellipsis}
+.ib-chf button.on{background:var(--ch,var(--plum));border-color:var(--ch,var(--plum));color:var(--ch-ink,#fff)}
+.ib-chf button.on .chdot{background:currentColor}
+.chdot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--ch,#8C7F93)}
+.chips .cnt{min-width:18px;padding:0 5px;border-radius:9px;background:#8C7F93;color:#fff;font-size:11.5px;font-weight:650;line-height:18px;text-align:center}
+.chips .cnt.urg{background:var(--rose)}
+.chips button.on .cnt:not(.urg){background:rgba(255,255,255,.24)}
+/* колір каналу: аватар, мітка під іменем, смужка над відкритою розмовою */
+.av{width:38px;height:38px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-weight:650;font-size:15px;background:var(--ch,#EFEAF2);color:var(--ch-ink,#5D5364);position:relative}
+.av .ic{position:absolute;right:-4px;bottom:-4px;width:18px;height:18px;padding:3px;border-radius:50%;background:#fff;color:var(--ch-deep,#5D5364);box-shadow:0 0 0 1px var(--line)}
+.ib-ch{display:flex;align-items:center;gap:6px;min-width:0;margin:2px 0 1px}
+.ib-ch>.small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.chtag{display:inline-flex;align-items:center;gap:5px;flex:0 1 auto;min-width:0;max-width:100%;padding:1px 9px 1px 7px;border-radius:999px;background:var(--ch-soft,#EFEAF2);color:var(--ch-deep,#5D5364);font-size:12px;font-weight:600;line-height:18px;white-space:nowrap}
+.chtag::before{content:'';flex:none;width:7px;height:7px;border-radius:50%;background:var(--ch,#8C7F93)}
+.chtag>span{overflow:hidden;text-overflow:ellipsis}
+.ib-chat.ch{border-top:3px solid var(--ch,var(--line))}
+/* вибір кольору каналу в налаштуваннях */
+.swatches{display:flex;flex-wrap:wrap;gap:6px;max-width:190px}
+.swatches button{min-height:0;width:22px;height:22px;padding:0;border-radius:50%;border:0;background:var(--ch)}
+.swatches button:hover{background:var(--ch);transform:scale(1.12)}
+.swatches button.on{box-shadow:0 0 0 2px #fff,0 0 0 4px var(--ch)}
+/* вікно сповіщень: звук і гучність */
+.pop{position:fixed;z-index:60;width:min(320px,calc(100vw - 16px));display:grid;gap:12px;padding:14px;border-radius:var(--r);background:var(--surface);border:1px solid var(--line);box-shadow:var(--sh-up)}
+.pop-sep{height:1px;background:var(--line)}
+.pop .vol{margin-top:6px;color:var(--muted)}
+.sw{display:flex;align-items:center;gap:10px;cursor:pointer;font-weight:550}
+.sw input{position:absolute;opacity:0;width:1px;height:1px}
+.sw-ui{flex:none;width:40px;height:24px;border-radius:999px;background:#CFC6D5;position:relative;transition:background .15s}
+.sw-ui::after{content:'';position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
+.sw input:checked+.sw-ui{background:var(--green)}
+.sw input:checked+.sw-ui::after{transform:translateX(16px)}
+.sw input:focus-visible+.sw-ui{box-shadow:0 0 0 3px rgba(23,105,79,.25)}
+input[type=range]{min-height:0;height:22px;padding:0;border:0;background:none;accent-color:var(--green)}
+input[type=range]:focus{box-shadow:none}
+input[type=range]:focus-visible{outline:2px solid var(--green);outline-offset:3px;border-radius:6px}
+input[type=range]:disabled{opacity:.45}
 .ib-head{border-bottom:1px solid var(--line);padding-bottom:10px}
 .ib-back{display:none}
 .ib-msgs{flex:1;overflow:auto;padding:12px 4px;display:flex;flex-direction:column;gap:7px}
@@ -251,7 +288,7 @@ tr.click{cursor:pointer} tr.click:hover>td{background:#FAF8FB}
 .ib-side .ib-close{display:none}
 .ai-log{max-height:300px;overflow:auto;display:flex;flex-direction:column;gap:6px}
 .ai-log .msg{max-width:95%}
-@media (max-width:1240px){.inbox{grid-template-columns:310px minmax(0,1fr)}.inbox .ib-side{display:none}.inbox.side-open .ib-side{display:flex;position:fixed;right:10px;top:10px;bottom:84px;width:min(390px,calc(100vw - 20px));z-index:40;box-shadow:var(--sh-up)}.ib-side .ib-close{display:inline-flex}}
+@media (max-width:1439px){.inbox{grid-template-columns:340px minmax(0,1fr)}.inbox .ib-side{display:none}.inbox.side-open .ib-side{display:flex;position:fixed;right:10px;top:10px;bottom:84px;width:min(390px,calc(100vw - 20px));z-index:40;box-shadow:var(--sh-up)}.ib-side .ib-close{display:inline-flex}}
 @media (max-width:860px){.inbox{grid-template-columns:1fr;height:calc(100vh - 208px)}.inbox.has-conv .ib-list{display:none}.inbox:not(.has-conv) .ib-chat{display:none}.ib-back{display:inline-flex}}
 
 /* ---------- фото ---------- */

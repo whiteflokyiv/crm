@@ -248,13 +248,14 @@
         const n = cell('#'); if (!/^\d+$/.test(n)) return null;
         const a = tr.querySelector('a[href^="/orders/"]');
         const li = idxOf(H, 'Labels');
-        const labels = li >= 0 && tds[li] ? [...tds[li].querySelectorAll('[data-slot=badge]')].map(b => clean(b.innerText)).filter(Boolean) : [];
+        const labels = li >= 0 && tds[li] ? [...new Set([...tds[li].querySelectorAll('[data-slot=badge]')].map(b => clean(b.innerText)).filter(Boolean))].sort() : [];
         const due = ukDate(cell('Delivery'));
         const cu = cell('Customer'), pay = cell('Payment Methods');
         const r = { n, href: a ? a.getAttribute('href') : null, status: cell('Status'), total: uah(cell('Total')) || 0, discount: Math.abs(uah(cell('Discount')) || 0),
           created: iso(cell('Created')), paid: iso(cell('Paid')), due: due && due.iso, due_date: due && due.date, due_time: due && due.time,
           pay: pay === '—' ? '' : pay, pm: pmOf(pay), labels, customer: cu && cu !== '—' ? cu : null, ...channelOf(labels) };
-        r.fp = [r.status, r.total, r.paid, r.due, r.pay, labels.join('+'), r.customer, r.discount].join('|');
+        // мітки й способи оплати Flora24 віддає у випадковому порядку: у відбитку вони відсортовані
+        r.fp = [r.status, r.total, r.paid, r.due, r.pay.split(/\s*[,;\n]\s*/).filter(Boolean).sort().join(', '), labels.join('+'), r.customer, r.discount].join('|');
         return r;
       }, { uniq: r => r.n });
       const hasCols = ['Labels', 'Payment Methods', 'Discount', 'Customer'].filter(h => !heads().includes(h));
