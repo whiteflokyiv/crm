@@ -280,7 +280,8 @@ PAGES.inbox = {
         <button class="s" onclick="PAGES.inbox.setStatus('${c.status === 'done' ? 'open' : 'done'}')">${c.status === 'done' ? ic('rotate-ccw', 'sm') + ' Відкрити знову' : ic('check-check', 'sm') + ' Завершити'}</button></div>
         <div class="row" style="margin-top:8px"><button class="s" onclick="PAGES.inbox.linkClient()">${ic('user', 'sm')} ${c.clients ? esc(c.clients.name || c.clients.phone) : 'Клієнт'}</button>
         <button class="s" onclick="PAGES.inbox.newOrder()">${ic('plus', 'sm')} Замовлення</button>
-        ${c.needs_reply && c.status !== 'done' ? `<button class="s" title="Клієнт не чекає відповіді (наприклад, подякував)" onclick="PAGES.inbox.noReply()">${ic('check', 'sm')} Відповідь не потрібна</button>` : ''}</div></div>
+        ${c.needs_reply && c.status !== 'done' ? `<button class="s" title="Клієнт не чекає відповіді (наприклад, подякував)" onclick="PAGES.inbox.noReply()">${ic('check', 'sm')} Відповідь не потрібна</button>` : ''}
+        <button class="s" title="Повернути розмові позначку «непрочитано», щоб не забути про неї" onclick="PAGES.inbox.markUnread()">${ic('mail', 'sm')} Непрочитане</button></div></div>
       <div class="ib-msgs" id="ibm">${IB.more ? `<button class="s ghost" style="align-self:center" onclick="PAGES.inbox.older()">Показати раніші повідомлення</button>` : ''}
         ${IB.msgs.map(m => { const d = day(m.created_at); const sep = d !== last ? `<div class="day-sep">${d}</div>` : ''; last = d; return `${sep}<div class="msg ${m.direction}"><div class="bubble">${bubble(m)}</div>
           <div class="meta">${tm(m.created_at)}${m.direction === 'out' && m.sent_by ? ', ' + esc(staffName(m.sent_by)) : ''}${m.direction === 'note' ? ', нотатка для команди' : ''}${m.status === 'error' ? ` <span style="color:var(--err)">не надіслано: ${esc(m.error)}</span>` : ''}</div></div>`; }).join('') || `<div class="empty">Повідомлень ще немає</div>`}</div>
@@ -313,6 +314,14 @@ PAGES.inbox = {
     $('#ibt').value = ''; this.open(IB.conv.id);
   },
   async setStatus(st) { await q(sb.from('conversations').update({ status: st, urgent: false, needs_reply: false }).eq('id', IB.conv.id)); Object.assign(IB.conv, { status: st, urgent: false, needs_reply: false }); await this.loadList(); this.drawChat(); Notify.refresh(); },
+  // як в Instagram: повернути позначку «непрочитано», щоб до розмови повернулись (ви або колега)
+  async markUnread() {
+    const c = IB.conv; if (!c) return;
+    await q(sb.from('conversations').update({ unread: Math.max(1, c.unread || 0) }).eq('id', c.id));
+    IB.conv = null; $('.inbox')?.classList.remove('has-conv');
+    const box = $('#ibchat'); if (box) { box.classList.remove('ch'); box.style.cssText = ''; box.innerHTML = `<div class="empty">${ic('messages-square')}Оберіть розмову зліва</div>`; }
+    await this.loadList(); this.drawSide(); Notify.refresh(); toast('Позначено як непрочитане');
+  },
   async noReply() { await q(sb.from('conversations').update({ needs_reply: false, urgent: false }).eq('id', IB.conv.id)); Object.assign(IB.conv, { needs_reply: false, urgent: false }); await this.loadList(); this.drawChat(); Notify.refresh(); },
   async draft(hint) {
     if (!IB.conv) return toast('Оберіть розмову', 'err');

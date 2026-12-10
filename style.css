@@ -84,6 +84,8 @@ main{flex:1;min-width:0;max-width:1440px;padding:26px 30px 90px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .sp{flex:1}
 .muted{color:var(--muted)} .small{font-size:12.5px}
+#page{min-width:0;max-width:100%}
+#page>*{min-width:0}
 .page-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
 .page-head h1{margin:0;flex:1 1 auto;min-width:-webkit-fit-content;min-width:fit-content;max-width:100%;overflow-wrap:anywhere}
 .kpi{padding:14px 16px}
@@ -192,8 +194,15 @@ tr.click{cursor:pointer} tr.click:hover>td{background:#FAF8FB}
 @media (max-width:820px){.auth{grid-template-columns:1fr}.auth-art{padding:26px 22px 30px;min-height:auto}.auth-art h2{font-size:32px;margin-top:22px}.auth-art .petals{width:240px;right:-70px;top:-70px}.auth-form{align-items:flex-start;padding-top:22px}}
 
 /* ---------- каса ---------- */
-.pos{display:grid;grid-template-columns:1fr 392px;gap:16px;align-items:start}
-@media (max-width:1000px){.pos{grid-template-columns:1fr}}
+.pos{display:grid;grid-template-columns:minmax(0,1fr) 392px;gap:16px;align-items:start}
+.pos>*{min-width:0}
+@media (max-width:1000px){.pos{grid-template-columns:minmax(0,1fr)}}
+#ptmore{margin-top:10px}
+#cartbar{display:none}
+@media (max-width:1000px){#cartbar:not(:empty){display:block;position:fixed;left:10px;right:10px;bottom:calc(74px + env(safe-area-inset-bottom));z-index:19}
+  #cartbar button{width:100%;min-height:46px;font-size:15.5px;box-shadow:0 10px 24px -10px rgba(17,85,64,.7)}
+  .pos{padding-bottom:56px}}
+@media (min-width:861px) and (max-width:1000px){#cartbar:not(:empty){bottom:14px;left:auto;width:300px}}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(138px,1fr));gap:9px;margin-top:12px}
 .tile{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px;cursor:pointer;display:flex;flex-direction:column;gap:3px;min-height:92px;transition:border-color .12s,box-shadow .12s,transform .06s}
 .tile:hover{border-color:var(--green);box-shadow:0 6px 16px -10px rgba(23,105,79,.5)}

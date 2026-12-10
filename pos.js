@@ -1,6 +1,6 @@
 /* ===== Каса ===== */
 'use strict';
-const POS = { cart: [], client: null, order: null, discount: 0, promo: '', bonus: 0, method: 'cash', entity: '', cat: '', search: '', stock: {}, bouquets: [] };
+const POS = { cart: [], client: null, order: null, discount: 0, promo: '', bonus: 0, method: 'cash', entity: '', cat: '', search: '', stock: {}, bouquets: [], all: false };
 PAGES.pos = {
   async render(el, orderId) {
     if (orderId && POS.order?.id !== orderId) await this.loadOrder(orderId);
@@ -14,27 +14,34 @@ PAGES.pos = {
         <div class="row"><input id="ps" class="sp" placeholder="Пошук товару або букета…" value="${esc(POS.search)}"><button onclick="PAGES.pos.free()">${ic('plus', 'sm')} Довільна позиція</button></div>
         <div class="chips" style="margin-top:8px"><button class="${POS.cat === '' ? 'on' : ''}" data-c="">Усе</button><button class="${POS.cat === 'bq' ? 'on' : ''}" data-c="bq">${ic('flower-2', 'sm')} Вітрина (${bq.filter(b => b.status === 'showcase').length})</button>
           ${S.cats.map(c => `<button class="${POS.cat === c.id ? 'on' : ''}" data-c="${c.id}">${esc(c.name)}</button>`).join('')}</div>
-        <div class="tiles" id="pt"></div></div>
-      <div class="card cart" id="cart"></div></div>`;
+        <div class="tiles" id="pt"></div><div id="ptmore"></div></div>
+      <div class="card cart" id="cart"></div></div><div id="cartbar"></div>`;
     $('#ps', el).oninput = e => { POS.search = e.target.value; this.tiles(); };
     $$('.chips button', el).forEach(b => b.onclick = () => { POS.cat = b.dataset.c; $$('.chips button', el).forEach(x => x.classList.toggle('on', x === b)); this.tiles(); });
     this.tiles(); this.cartRender();
   },
   tiles() {
     const s = POS.search.toLowerCase();
-    let html = '';
+    let html = '', hidden = 0;
     if (POS.cat === '' || POS.cat === 'bq') {
       html += POS.bouquets.filter(b => b.status === 'showcase' && (!s || b.name.toLowerCase().includes(s)) && !POS.cart.find(c => c.bouquet_id === b.id))
         .map(b => `<div class="tile bq" onclick="PAGES.pos.addBouquet('${b.id}')">${b.photo_url ? `<img src="${esc(b.photo_url)}" loading="lazy" alt="">` : ''}<div class="n">${esc(b.name)}</div><div class="pr">${money(b.price)}</div><div class="st">на вітрині з ${dd(b.created_at.slice(0, 10))}</div></div>`).join('');
     }
     if (POS.cat !== 'bq') {
-      html += S.products.filter(p => p.is_active && (!POS.cat || p.category_id === POS.cat) && (!s || p.name.toLowerCase().includes(s) || (p.sku || '').toLowerCase().includes(s) || (p.barcode || '') === s))
-        .slice(0, 200).map(p => {
+      // за замовчуванням видно лише те, що є на залишку (і послуги); пошук знаходить усе
+      const found = S.products.filter(p => p.is_active && (!POS.cat || p.category_id === POS.cat) && (!s || p.name.toLowerCase().includes(s) || (p.sku || '').toLowerCase().includes(s) || (p.barcode || '') === s));
+      const inStock = found.filter(p => p.kind === 'service' || (POS.stock[p.id] ?? 0) > 0);
+      hidden = POS.all || s ? 0 : found.length - inStock.length;
+      html += (POS.all || s ? found : inStock)
+        .slice(0, 300).map(p => {
           const q = POS.stock[p.id] ?? 0, svc = p.kind === 'service';
           return `<div class="tile ${!svc && q <= 0 ? 'low' : ''}" onclick="PAGES.pos.addProduct('${p.id}')">${p.photo_url ? `<img src="${esc(p.photo_url)}" loading="lazy" alt="">` : ''}<div class="n">${esc(p.name)}</div><div class="pr">${money(p.sale_price)}</div><div class="st">${svc ? 'послуга' : 'залишок ' + qtyf(q) + ' ' + esc(p.unit)}</div></div>`;
         }).join('');
     }
-    $('#pt').innerHTML = html || '<div class="empty">Нічого не знайдено</div>';
+    $('#pt').innerHTML = html || `<div class="empty">${hidden ? 'У цій категорії зараз немає товарів на залишку' : 'Нічого не знайдено'}</div>`;
+    if ($('#ptmore')) $('#ptmore').innerHTML = POS.cat === 'bq' || s ? '' : POS.all
+      ? `<button class="s ghost" onclick="POS.all=false;PAGES.pos.tiles()">${ic('filter', 'sm')} Показувати лише те, що є на залишку</button>`
+      : hidden ? `<button class="s" onclick="POS.all=true;PAGES.pos.tiles()">${ic('eye', 'sm')} Показати всі товари: ще ${hidden} без залишку</button>` : '';
   },
   addProduct(id) {
     const p = prod(id); const ex = POS.cart.find(c => c.product_id === id);
@@ -55,7 +62,7 @@ PAGES.pos = {
     return { sub, disc, bonus, total: Math.max(sub - disc - bonus, 0) };
   },
   cartRender() {
-    const t = this.totals(), c = POS.client;
+    const t = this.totals(), c = POS.client; this.bar(t);
     const maxBonus = c ? Math.min(+c.bonus_balance, t.sub * (S.settings.loyalty?.max_pay_pct ?? 30) / 100) : 0;
     $('#cart').innerHTML = `<div class="row"><h3 class="sp" style="margin:0">Чек${POS.order ? ` для замовлення №${POS.order.number}` : ''}</h3>${POS.cart.length || POS.order ? '<button class="s ghost" onclick="PAGES.pos.clear()">Очистити</button>' : ''}</div>
       ${POS.cart.map((c, i) => `<div class="cline"><div class="n">${esc(c.name)}</div>
@@ -75,7 +82,9 @@ PAGES.pos = {
           <button class="p big" onclick="PAGES.pos.checkout(this)" ${POS.cart.length ? '' : 'disabled'}>Провести продаж</button></div>
       </div>`;
   },
-  sum() { const t = this.totals(); $('#ptot').textContent = money(t.total); $('#psub').textContent = t.disc || t.bonus ? `${money(t.sub)} − ${money(t.disc + t.bonus)}` : ''; },
+  sum() { const t = this.totals(); $('#ptot').textContent = money(t.total); $('#psub').textContent = t.disc || t.bonus ? `${money(t.sub)} − ${money(t.disc + t.bonus)}` : ''; this.bar(t); },
+  // на телефоні чек лежить під товарами: кнопка внизу показує суму і веде до чека
+  bar(t = this.totals()) { const el = $('#cartbar'); if (!el) return; const n = POS.cart.length; el.innerHTML = n ? `<button class="p" onclick="document.querySelector('#cart').scrollIntoView({behavior:'smooth',block:'start'})">${ic('shopping-basket', 'sm')} Чек: ${n} поз., ${money(t.total)}</button>` : ''; },
   async findClient() {
     const v = ($('#pc')?.value || '').trim(); if (!v) return;
     const digits = v.replace(/\D/g, '');
