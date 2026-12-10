@@ -137,7 +137,7 @@ create table if not exists writeoffs (
   id uuid primary key default gen_random_uuid(),
   number bigserial,
   shop_id uuid not null references shops(id),
-  reason text not null default 'Увядання',
+  reason text not null default 'В''янення',
   note text,
   total_cost numeric(12,2) default 0,
   created_by uuid,
@@ -495,7 +495,7 @@ declare w_id uuid; it jsonb; v_cost numeric; v_total numeric := 0; v_shop uuid :
 begin
   perform _need_staff();
   insert into writeoffs (shop_id, reason, note, created_by)
-  values (v_shop, coalesce(nullif(p->>'reason',''),'Увядання'), p->>'note', auth.uid()) returning id into w_id;
+  values (v_shop, coalesce(nullif(p->>'reason',''),'В''янення'), p->>'note', auth.uid()) returning id into w_id;
   for it in select * from jsonb_array_elements(p->'items') loop
     select cost_price into v_cost from products where id = (it->>'product_id')::uuid;
     insert into writeoff_items (writeoff_id, product_id, qty, unit_cost) values (w_id, (it->>'product_id')::uuid, (it->>'qty')::numeric, coalesce(v_cost,0));
@@ -650,7 +650,7 @@ begin
     v_accrual := round(v_total * coalesce(v_accrual,0) / 100, 2);
     update clients set bonus_balance = bonus_balance - v_bonus + v_accrual where id = v_client;
     if v_bonus > 0 then insert into bonus_log (client_id, amount, reason, sale_id) values (v_client, -v_bonus, 'Оплата бонусами', s_id); end if;
-    if v_accrual > 0 then insert into bonus_log (client_id, amount, reason, sale_id) values (v_client, v_accrual, 'Начисление за покупку', s_id); end if;
+    if v_accrual > 0 then insert into bonus_log (client_id, amount, reason, sale_id) values (v_client, v_accrual, 'Нарахування за покупку', s_id); end if;
   end if;
 
   if v_order is not null then
@@ -671,12 +671,12 @@ begin
   from sale_items si join products pr on pr.id = si.product_id where si.sale_id = s.id and pr.kind <> 'service';
   update bouquets set status = 'showcase' where id in (select bouquet_id from sale_items where sale_id = s.id and bouquet_id is not null);
   insert into payments (shop_id, legal_entity_id, sale_id, amount, method, note, created_by)
-  values (s.shop_id, s.legal_entity_id, s.id, -s.total, s.payment_method, 'Возврат', auth.uid());
+  values (s.shop_id, s.legal_entity_id, s.id, -s.total, s.payment_method, 'Повернення', auth.uid());
   if s.client_id is not null then
     update clients set bonus_balance = bonus_balance + s.bonus_used
       - coalesce((select sum(amount) from bonus_log where sale_id = s.id and amount > 0),0) where id = s.client_id;
     insert into bonus_log (client_id, amount, reason, sale_id)
-    select s.client_id, -amount, 'Возврат продажи', s.id from bonus_log where sale_id = s.id;
+    select s.client_id, -amount, 'Повернення продажу', s.id from bonus_log where sale_id = s.id;
   end if;
   if s.order_id is not null then update orders set paid = paid - s.total where id = s.order_id; end if;
   update sales set status = 'refunded' where id = s.id;
