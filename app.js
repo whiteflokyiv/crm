@@ -239,6 +239,16 @@ function navList() { // без порожніх груп і зайвих роз�
   while (out.length && out[out.length - 1] === null) out.pop();
   return out;
 }
+/* ---------- нічний режим: у кожного свій, зберігається на пристрої; поки не обрано — як у системі ---------- */
+const Theme = {
+  get() { try { return localStorage.getItem('crm_theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch { return 'light'; } },
+  get dark() { return document.documentElement.dataset.theme === 'dark'; },
+  apply(t) { document.documentElement.dataset.theme = t; const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = t === 'dark' ? '#151017' : '#26142A'; },
+  toggle() { const t = this.dark ? 'light' : 'dark'; try { localStorage.setItem('crm_theme', t); } catch {} this.apply(t); if (S.profile) route(); else if (typeof App.start === 'function') {} },
+};
+Theme.apply(Theme.get());
+try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (!localStorage.getItem('crm_theme')) { Theme.apply(Theme.get()); if (S.profile) route(); } }); } catch {}
+
 /* ---------- застосунок: CRM встановлюється на телефон і комп'ютер прямо з браузера ---------- */
 App._install = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); App._install = e; });
@@ -265,14 +275,15 @@ function shell() {
     <aside class="side"><a class="brand" href="#/">${brandMark(30)}<b>White Flo</b><small>CRM</small></a>${shopSel}
       <nav>${nav.map(n => n === null ? '<div class="gap"></div>' : link(n)).join('')}</nav>
       ${App.installed() ? '' : `<button class="install" onclick="App.installBox()">${ic('smartphone', 'sm')}<span>Встановити застосунок</span></button>`}
-      <div class="me"><div><b>${esc(S.profile.full_name || '')}</b>${ROLE[S.profile.role]}</div><button class="s i" onclick="App.logout()" aria-label="Вийти" title="Вийти">${ic('log-out', 'sm')}</button></div></aside>
+      <div class="me"><div><b>${esc(S.profile.full_name || '')}</b>${ROLE[S.profile.role]}</div><button class="s i" onclick="Theme.toggle()" aria-label="${Theme.dark ? 'Денний режим' : 'Нічний режим'}" title="${Theme.dark ? 'Денний режим' : 'Нічний режим'}">${ic(Theme.dark ? 'sun' : 'moon', 'sm')}</button><button class="s i" onclick="App.logout()" aria-label="Вийти" title="Вийти">${ic('log-out', 'sm')}</button></div></aside>
     <main><div class="topbar"><a class="brand" href="#/">${brandMark(24)}White Flo</a>${shopSel}<button class="i" onclick="App.menu()" aria-label="Меню">${ic('menu')}</button></div><div id="page"></div></main>
     <nav class="bottom">${nav.filter(n => n && ['', 'inbox', 'pos', 'orders'].includes(n[0])).map(link).join('')}
       <a href="#" onclick="App.menu();return false">${ic('menu')}<span>Ще</span></a></nav></div>`;
 }
 App.menu = () => {
   const m = modal('Меню', `<div class="grid" style="grid-template-columns:1fr 1fr;gap:8px">${navList().filter(Boolean).map(n => `<a class="btn" style="justify-content:flex-start" href="#/${n[0]}">${ic(n[1])} ${n[2]}</a>`).join('')}</div>
-    ${App.installed() ? '' : `<button style="margin-top:12px;width:100%" onclick="App.installBox()">${ic('smartphone', 'sm')} Встановити застосунок на цей пристрій</button>`}
+    <button style="margin-top:12px;width:100%" onclick="Theme.toggle()">${ic(Theme.dark ? 'sun' : 'moon', 'sm')} ${Theme.dark ? 'Денний режим' : 'Нічний режим'}</button>
+    ${App.installed() ? '' : `<button style="margin-top:8px;width:100%" onclick="App.installBox()">${ic('smartphone', 'sm')} Встановити застосунок на цей пристрій</button>`}
     <div class="row" style="margin-top:16px"><span class="muted small sp">${esc(S.profile.full_name || '')}, ${ROLE[S.profile.role].toLowerCase()}</span><button onclick="App.logout()">${ic('log-out', 'sm')} Вийти</button></div>`);
   $$('a', m.el).forEach(a => a.addEventListener('click', m.close));
 };

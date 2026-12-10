@@ -26,7 +26,8 @@ const _rgb = h => { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n
 const _mix = (h, to, k) => { const a = _rgb(h), b = _rgb(to); return '#' + a.map((v, i) => Math.round(v + (b[i] - v) * k).toString(16).padStart(2, '0')).join(''); };
 const _lum = h => { const [r, g, b] = _rgb(h).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
 // змінні для CSS: --ch колір, --ch-ink текст на ньому, --ch-soft світлий фон, --ch-deep темний текст на світлому
-const chVars = ch => { const c = chColor(ch), l = _lum(c); return `--ch:${c};--ch-ink:${l > .36 ? '#2B1D05' : '#fff'};--ch-soft:${_mix(c, '#ffffff', .87)};--ch-deep:${_mix(c, '#1b1020', l > .36 ? .52 : l > .22 ? .38 : .22)}`; };
+const chVars = ch => { const c = chColor(ch), l = _lum(c), dark = document.documentElement.dataset.theme === 'dark';
+  return `--ch:${c};--ch-ink:${l > .36 ? '#2B1D05' : '#fff'};--ch-soft:${dark ? _mix(c, '#211925', .8) : _mix(c, '#ffffff', .87)};--ch-deep:${dark ? _mix(c, '#ffffff', l > .36 ? .25 : .5) : _mix(c, '#1b1020', l > .36 ? .52 : l > .22 ? .38 : .22)}`; };
 const chTag = ch => ch?.name || ch?.kind ? `<span class="chtag" style="${chVars(ch)}" title="${esc(ch.name || '')}"><span>${esc(ch.name || KIND_NAME[ch.kind] || '')}</span></span>` : '';
 // коротка назва для кнопки фільтра: «Instagram White Flo» → «White Flo», якщо так не виходить двох однакових
 const chShort = (c, all) => { const cut = x => (x.name || '').replace(new RegExp('^' + (KIND_NAME[x.kind] || '') + '\\s+', 'i'), '') || x.name || ''; const s = cut(c); return all.filter(x => cut(x) === s).length > 1 ? c.name : s; };
@@ -270,9 +271,13 @@ PAGES.inbox = {
     const bubble = m => {
       const atts = (m.attachments || []);
       const imgs = atts.filter(a => a.url && /photo|image|picture/.test(a.type || ''));
-      const other = atts.filter(a => !(a.url && /photo|image|picture/.test(a.type || '')));
+      // допис, Reels або історія з Instagram: підпис, спроба показати картинку і посилання
+      const shared = atts.filter(a => /^(share|story_reply|story_mention)$/.test(a.type || ''));
+      const other = atts.filter(a => !(a.url && /photo|image|picture/.test(a.type || '')) && !shared.includes(a));
+      const shLabel = a => a.type === 'story_reply' ? 'Відповідь на вашу історію' : a.type === 'story_mention' ? 'Згадав вас в історії' : /reel/i.test(a.kind || '') ? 'Reels з Instagram' : 'Допис з Instagram';
+      const shHtml = shared.map(a => `<div class="shared"><div class="small sh-l">${ic('aperture', 'sm')} ${shLabel(a)}</div>${a.name ? `<div class="small"><b>${esc(a.name)}</b></div>` : ''}${a.text ? `<div class="small muted">${esc(a.text)}</div>` : ''}${a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener"><img src="${esc(a.url)}" alt="" loading="lazy" onerror="this.remove()">${ic('external-link', 'sm')} відкрити</a>` : ''}</div>`).join('');
       const text = esc(m.text || '').replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>').replace(/\n/g, '<br>');
-      return `${imgs.length && /^\[(image|photo|picture|фото)\]$/i.test(m.text || '') ? '' : text}${imgs.map(a => `<a href="${esc(a.url)}" target="_blank" rel="noopener"><img src="${esc(a.url)}" alt="Фото" loading="lazy"></a>`).join('')}${other.filter(a => a.url).map(a => `<div><a href="${esc(a.url)}" target="_blank" rel="noopener">${ic('external-link', 'sm')} вкладення</a></div>`).join('')}`;
+      return `${shHtml}${(imgs.length && /^\[(image|photo|picture|фото)\]$/i.test(m.text || '')) || (shared.length && /^\[[^\]]*\]$/.test(m.text || '')) ? '' : text}${imgs.map(a => `<a href="${esc(a.url)}" target="_blank" rel="noopener"><img src="${esc(a.url)}" alt="Фото" loading="lazy"></a>`).join('')}${other.filter(a => a.url).map(a => `<div><a href="${esc(a.url)}" target="_blank" rel="noopener">${ic('external-link', 'sm')} вкладення</a></div>`).join('')}`;
     };
     $('#ibchat').style.cssText = chVars(c.channels); $('#ibchat').classList.add('ch');
     $('#ibchat').innerHTML = `<div class="ib-head"><div class="row" style="flex-wrap:nowrap"><button class="i ib-back" aria-label="Назад" onclick="IB.conv=null;$('.inbox').classList.remove('has-conv')">${ic('chevron-left')}</button>
