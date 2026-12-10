@@ -1,0 +1,101 @@
+// Надсилання відповідей у Telegram / Viber / Instagram / Facebook і підключення каналів.
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
+const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type' };
+const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, 'Content-Type': 'application/json' } });
+const URL_ = Deno.env.get('SUPABASE_URL')!;
+const admin = createClient(URL_, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+
+async function sendTo(channel: any, token: string, to: string, text: string): Promise<string | null> {
+  if (channel.kind === 'telegram') {
+    const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: to, text }) });
+    const j = await r.json(); if (!j.ok) throw new Error(j.description || 'Telegram error'); return String(j.result.message_id);
+  }
+  if (channel.kind === 'viber') {
+    const r = await fetch('https://chatapi.viber.com/pa/send_message', { method: 'POST', headers: { 'X-Viber-Auth-Token': token, 'content-type': 'application/json' },
+      body: JSON.stringify({ receiver: to, min_api_version: 1, sender: { name: (channel.brand || channel.name).slice(0, 28) }, type: 'text', text }) });
+    const j = await r.json(); if (j.status !== 0) throw new Error(j.status_message || 'Viber error'); return String(j.message_token);
+  }
+  if (channel.kind === 'instagram') {
+    const r = await fetch('https://graph.instagram.com/v21.0/me/messages', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ recipient: { id: to }, message: { text } }) });
+    const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || 'Instagram error'); return j.message_id ?? null;
+  }
+  if (channel.kind === 'facebook') {
+    const r = await fetch(`https://graph.facebook.com/v21.0/me/messages?access_token=${token}`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ recipient: { id: to }, messaging_type: 'RESPONSE', message: { text } }) });
+    const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || 'Facebook error'); return j.message_id ?? null;
+  }
+  throw new Error('Невідомий канал');
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  try {
+    const jwt = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '');
+    const { data: { user: me } } = await admin.auth.getUser(jwt);
+    const { data: prof } = me ? await admin.from('profiles').select('role,active').eq('id', me.id).maybeSingle() : { data: null };
+    if (!prof?.active) return json({ error: 'Немає доступу' }, 403);
+    const body = await req.json();
+
+    if (body.action === 'send') {
+      const text = String(body.text ?? '').trim();
+      if (!text) return json({ error: 'Порожнє повідомлення' }, 400);
+      const { data: conv } = await admin.from('conversations').select('*, channels(*)').eq('id', body.conversation_id).single();
+      const { data: sec } = await admin.from('channel_secrets').select('token').eq('channel_id', conv.channel_id).single();
+      if (!sec?.token) return json({ error: 'Канал не підключений' }, 400);
+      try {
+        const extId = await sendTo(conv.channels, sec.token, conv.external_user_id, text);
+        await admin.from('messages').insert({ conversation_id: conv.id, direction: 'out', text, external_id: extId, sent_by: me!.id });
+        return json({ ok: true });
+      } catch (e) {
+        await admin.from('messages').insert({ conversation_id: conv.id, direction: 'out', text, status: 'error', error: (e as Error).message, sent_by: me!.id });
+        return json({ error: (e as Error).message }, 502);
+      }
+    }
+
+    if (body.action === 'connect') {
+      if (!['owner', 'admin'].includes(prof.role)) return json({ error: 'Лише власник може підключати канали' }, 403);
+      const { data: channel } = await admin.from('channels').select('*').eq('id', body.channel_id).single();
+      const token = String(body.token ?? '').trim();
+      if (token) await admin.from('channel_secrets').upsert({ channel_id: channel.id, token }, { onConflict: 'channel_id' });
+      const { data: sec } = await admin.from('channel_secrets').select('*').eq('channel_id', channel.id).single();
+      if (!sec?.token) return json({ error: 'Вкажіть токен' }, 400);
+      const hook = `${URL_}/functions/v1/inbox-webhook?ch=${channel.id}`;
+      let info: Record<string, unknown> = {};
+      if (channel.kind === 'telegram') {
+        const me2 = await (await fetch(`https://api.telegram.org/bot${sec.token}/getMe`)).json();
+        if (!me2.ok) throw new Error('Невірний токен бота');
+        const sw = await (await fetch(`https://api.telegram.org/bot${sec.token}/setWebhook`, { method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ url: hook, secret_token: sec.webhook_secret, allowed_updates: ['message', 'business_message'] }) })).json();
+        if (!sw.ok) throw new Error(sw.description);
+        info = { external_id: String(me2.result.id), username: '@' + me2.result.username };
+      }
+      if (channel.kind === 'viber') {
+        const r = await (await fetch('https://chatapi.viber.com/pa/set_webhook', { method: 'POST', headers: { 'X-Viber-Auth-Token': sec.token, 'content-type': 'application/json' },
+          body: JSON.stringify({ url: hook, event_types: ['message', 'subscribed', 'conversation_started'], send_name: true }) })).json();
+        if (r.status !== 0) throw new Error(r.status_message);
+        const acc = await (await fetch('https://chatapi.viber.com/pa/get_account_info', { method: 'POST', headers: { 'X-Viber-Auth-Token': sec.token }, body: '{}' })).json();
+        info = { external_id: acc.id, username: acc.uri };
+      }
+      if (channel.kind === 'instagram') {
+        const r = await (await fetch(`https://graph.instagram.com/v21.0/me?fields=user_id,username&access_token=${sec.token}`)).json();
+        if (r.error) throw new Error(r.error.message);
+        info = { external_id: String(r.user_id), username: '@' + r.username };
+        await fetch(`https://graph.instagram.com/v21.0/me/subscribed_apps?subscribed_fields=messages&access_token=${sec.token}`, { method: 'POST' }).catch(() => {});
+      }
+      if (channel.kind === 'facebook') {
+        const r = await (await fetch(`https://graph.facebook.com/v21.0/me?fields=id,name&access_token=${sec.token}`)).json();
+        if (r.error) throw new Error(r.error.message);
+        info = { external_id: String(r.id), username: r.name };
+        await fetch(`https://graph.facebook.com/v21.0/me/subscribed_apps?subscribed_fields=messages,message_echoes&access_token=${sec.token}`, { method: 'POST' }).catch(() => {});
+      }
+      await admin.from('channels').update({ ...info, connected_at: new Date().toISOString(), last_error: null }).eq('id', channel.id);
+      return json({ ok: true, ...info, meta_webhook: `${URL_}/functions/v1/inbox-webhook`, verify_token: sec.verify_token });
+    }
+
+    return json({ error: 'Невідома дія' }, 400);
+  } catch (e) {
+    return json({ error: (e as Error).message }, 500);
+  }
+});
