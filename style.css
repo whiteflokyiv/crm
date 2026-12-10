@@ -85,6 +85,7 @@ tr.click{cursor:pointer} tr.click:hover{background:#faf9f5}
 .toast{position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:#1f2a24;color:#fff;padding:10px 16px;border-radius:10px;z-index:99;max-width:90vw}
 .toast.err{background:var(--err)}
 .login{max-width:360px;margin:12vh auto}
+#fp{justify-self:center}
 .bars .b{display:flex;align-items:center;gap:8px;font-size:13px;margin:3px 0}
 .bars .b .lbl{width:120px;flex-shrink:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bars .b .bar{height:14px;background:var(--accent);border-radius:4px;min-width:2px}

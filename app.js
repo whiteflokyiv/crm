@@ -186,12 +186,20 @@ function renderLogin(msg = '') {
       <label class="f up" style="display:none">Ім'я<input name="full_name"></label>
       <label class="f">Email<input name="email" type="email" required autocomplete="username" id="email"></label>
       <label class="f">Пароль<input name="password" type="password" required minlength="6" autocomplete="current-password" id="password"></label>
-      <button class="p">Увійти</button><div class="small muted">${esc(msg)}</div></form></div>`;
+      <button class="p">Увійти</button><a href="#" id="fp" class="small">Забули пароль?</a><div class="small muted">${esc(msg)}</div></form></div>`;
   let mode = 'in';
   $$('.tabs button').forEach(b => b.onclick = () => {
     mode = b.dataset.t; $$('.tabs button').forEach(x => x.classList.toggle('on', x === b));
     $('.up').style.display = mode === 'up' ? '' : 'none'; $('#lf button').textContent = mode === 'up' ? 'Зареєструватися' : 'Увійти';
   });
+  $('#fp').onclick = async e => {
+    e.preventDefault();
+    const email = $('#lf [name=email]').value.trim();
+    if (!email) return toast('Спочатку впишіть email', 'err');
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+    if (error) return toast(error.message, 'err');
+    renderLogin(`Лист для зміни пароля надіслано на ${email}. Відкрийте посилання з листа (перевірте «Спам»).`);
+  };
   $('#lf').onsubmit = async e => {
     e.preventDefault(); const f = formData(e.target);
     const r = mode === 'in' ? await sb.auth.signInWithPassword({ email: f.email, password: f.password })
@@ -202,7 +210,21 @@ function renderLogin(msg = '') {
   };
 }
 
+function renderNewPassword() {
+  $('#root').innerHTML = `<div class="login card"><h1>Новий пароль</h1><form id="np" class="grid">
+    <label class="f">Новий пароль<input name="p1" type="password" required minlength="6" autocomplete="new-password"></label>
+    <label class="f">Ще раз<input name="p2" type="password" required minlength="6" autocomplete="new-password"></label>
+    <button class="p">Зберегти пароль</button></form></div>`;
+  $('#np').onsubmit = async e => {
+    e.preventDefault(); const f = formData(e.target);
+    if (f.p1 !== f.p2) return toast('Паролі не збігаються', 'err');
+    const { error } = await sb.auth.updateUser({ password: f.p1 });
+    if (error) return toast(error.message, 'err');
+    toast('Пароль змінено'); App.recovering = false; history.replaceState(null, '', location.pathname); boot();
+  };
+}
 async function boot() {
+  if (App.recovering) return renderNewPassword();
   // Якщо форму входу відправив браузер/менеджер паролів напряму (дані опинились в адресі) — одразу прибираємо їх з адреси і входимо
   const qp = new URLSearchParams(location.search);
   if (qp.get('email') && qp.get('password')) {
@@ -210,8 +232,10 @@ async function boot() {
     history.replaceState(null, '', location.pathname + location.hash);
     const r = await sb.auth.signInWithPassword({ email, password });
     if (r.error) return renderLogin('Невірний email або пароль');
-  } else if (location.search) history.replaceState(null, '', location.pathname + location.hash);
+  }
   const { data: { session } } = await sb.auth.getSession();
+  if (App.recovering) return renderNewPassword();
+  if (location.search || /access_token|type=recovery/.test(location.hash)) history.replaceState(null, '', location.pathname + (/access_token/.test(location.hash) ? '' : location.hash));
   if (!session) return renderLogin();
   S.user = session.user;
   const { data: prof } = await sb.from('profiles').select('*').eq('id', S.user.id).maybeSingle();
@@ -350,6 +374,10 @@ PAGES.settings = {
 
 document.addEventListener('DOMContentLoaded', () => {
   if (CFG.SUPABASE_URL.includes('YOUR-PROJECT')) { $('#root').innerHTML = '<div class="login card"><h1>Налаштування</h1><p>Впишіть адресу та ключ Supabase у файл <b>config.js</b>.</p></div>'; return; }
-  sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') renderLogin(); });
+  sb.auth.onAuthStateChange((ev) => {
+    if (ev === 'SIGNED_OUT') renderLogin();
+    if (ev === 'PASSWORD_RECOVERY') { App.recovering = true; renderNewPassword(); }
+  });
+  if (/type=recovery/.test(location.hash)) App.recovering = true;
   boot();
 });
