@@ -91,31 +91,55 @@ window.showIbanModal = (entityId, amount, purpose) => {
   payPanel($('#pp-root', m.el), { amount: amount ? r2(amount) : '', order });
 };
 
-/* ---------- звук сповіщень: вмикається і регулюється на кожному пристрої окремо ---------- */
+/* ---------- звук сповіщень: кожен обирає свій звук і гучність на своєму пристрої ---------- */
+// Звуки синтезуються в браузері (файли не потрібні). Нота: [частота Гц, початок с, тривалість с, до якої частоти «з'їжджає»].
+const TONES = {
+  chime:    { name: 'Дзвіночок', notes: [[784, 0, .5], [1046.5, .15, .5]], parts: [[1, 1], [2, .16]] },
+  dingdong: { name: 'Дін-дон', notes: [[659.25, 0, .7], [523.25, .32, .9]], parts: [[1, 1], [2, .2], [3, .08]] },
+  trio:     { name: 'Три ноти', notes: [[523.25, 0, .3], [659.25, .13, .3], [783.99, .26, .5]], parts: [[1, 1], [2, .12]] },
+  harp:     { name: 'Арфа', type: 'triangle', peak: .7, notes: [[392, 0, .5], [523.25, .08, .5], [659.25, .16, .5], [783.99, .24, .7]] },
+  marimba:  { name: 'Маримба', attack: .004, notes: [[523.25, 0, .22], [783.99, .11, .22], [1046.5, .22, .35]], parts: [[1, 1], [4, .25]] },
+  crystal:  { name: 'Кришталь', peak: .6, notes: [[1567.98, 0, .9], [2093, .09, .9]], parts: [[1, 1], [2.76, .3], [5.4, .12]] },
+  drop:     { name: 'Крапля', notes: [[1318, 0, .16, 660], [1760, .12, .22, 880]] },
+  bird:     { name: 'Пташка', peak: .5, notes: [[2000, 0, .09, 2600], [2300, .12, .09, 3000], [2000, .24, .12, 2700]] },
+  soft:     { name: 'М’який', attack: .08, peak: .7, notes: [[440, 0, .9], [554.37, .25, .9]] },
+  pip:      { name: 'Піп', notes: [[1000, 0, .14]] },
+  pip2:     { name: 'Два піпи', notes: [[1000, 0, .11], [1000, .17, .11]] },
+  knock:    { name: 'Стук', type: 'triangle', attack: .002, peak: .9, notes: [[220, 0, .09, 110], [220, .16, .09, 110]] },
+  coin:     { name: 'Монетка', type: 'square', peak: .22, notes: [[987.77, 0, .09], [1318.51, .08, .45]] },
+  alert:    { name: 'Сигнал (гучний)', type: 'square', peak: .32, notes: [[880, 0, .16], [1174.66, .18, .16], [880, .36, .16], [1174.66, .54, .22]] },
+};
 const Sound = {
   key: 'crm_sound', ctx: null, last: 0,
-  get cfg() { let c = {}; try { c = JSON.parse(localStorage.getItem(this.key) || '{}') || {}; } catch {} return { on: c.on !== false, vol: Number.isFinite(c.vol) ? Math.max(0, Math.min(100, c.vol)) : 70 }; },
+  get cfg() { let c = {}; try { c = JSON.parse(localStorage.getItem(this.key) || '{}') || {}; } catch {} return { on: c.on !== false, vol: Number.isFinite(c.vol) ? Math.max(0, Math.min(100, c.vol)) : 70, tone: TONES[c.tone] ? c.tone : 'chime' }; },
   save(patch) { const c = { ...this.cfg, ...patch }; try { localStorage.setItem(this.key, JSON.stringify(c)); } catch {} return c; },
   get muted() { const c = this.cfg; return !c.on || !c.vol; },
   // браузер дозволяє звук лише після першого дотику або натискання клавіші на сторінці
   unlock() { try { if (!this.ctx) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; this.ctx = new AC(); } if (this.ctx.state === 'suspended') this.ctx.resume(); } catch {} },
-  play(force) {
+  ring(a, tone, vol) {
+    const out = a.createGain(); out.gain.value = vol; out.connect(a.destination);
+    const t0 = a.currentTime + .03, peak = tone.peak || .8, atk = tone.attack || .012; let end = 0;
+    for (const [f, dt, dur, to] of tone.notes) {
+      const g = a.createGain(); g.connect(out);
+      g.gain.setValueAtTime(.0001, t0 + dt); g.gain.exponentialRampToValueAtTime(peak, t0 + dt + atk); g.gain.exponentialRampToValueAtTime(.0001, t0 + dt + dur);
+      for (const [mul, k] of tone.parts || [[1, 1]]) {
+        const o = a.createOscillator(), og = a.createGain(); o.type = tone.type || 'sine';
+        o.frequency.setValueAtTime(f * mul, t0 + dt); if (to) o.frequency.exponentialRampToValueAtTime(to * mul, t0 + dt + dur * .8);
+        og.gain.value = k; o.connect(og); og.connect(g); o.start(t0 + dt); o.stop(t0 + dt + dur + .05);
+      }
+      end = Math.max(end, dt + dur);
+    }
+    setTimeout(() => { try { out.disconnect(); } catch {} }, (end + .6) * 1000);
+  },
+  // force — перевірка з налаштувань: грає навіть якщо щойно грало; toneKey — послухати інший звук
+  play(force, toneKey) {
     const c = this.cfg; if (!force && this.muted) return;
     const now = Date.now(); if (!force && now - this.last < 1500) return; this.last = now;
     try {
       this.unlock(); const a = this.ctx; if (!a) return;
-      const ring = () => {
-        const out = a.createGain(); out.gain.value = Math.pow(Math.max(c.vol, force ? 5 : 0) / 100, 1.6); out.connect(a.destination);
-        const t0 = a.currentTime + .03;
-        for (const [f, dt] of [[784, 0], [1046.5, .15]]) {          // дві м'які ноти
-          const g = a.createGain(); g.connect(out);
-          g.gain.setValueAtTime(.0001, t0 + dt); g.gain.exponentialRampToValueAtTime(.8, t0 + dt + .012); g.gain.exponentialRampToValueAtTime(.0001, t0 + dt + .5);
-          for (const [mul, k] of [[1, 1], [2, .16]]) { const o = a.createOscillator(), og = a.createGain(); o.type = 'sine'; o.frequency.value = f * mul; og.gain.value = k; o.connect(og); og.connect(g); o.start(t0 + dt); o.stop(t0 + dt + .55); }
-        }
-        setTimeout(() => { try { out.disconnect(); } catch {} }, 1500);
-      };
+      const go = () => this.ring(a, TONES[toneKey] || TONES[c.tone], Math.pow(Math.max(c.vol, force ? 5 : 0) / 100, 1.6));
       // поки на сторінці нічого не натискали, браузер звук не пускає: тоді мовчимо, а не граємо із запізненням
-      if (a.state === 'running') ring(); else if (force) a.resume().then(ring).catch(() => {});
+      if (a.state === 'running') go(); else if (force) a.resume().then(go).catch(() => {});
     } catch {}
   },
 };
@@ -124,7 +148,7 @@ document.addEventListener('keydown', () => Sound.unlock(), { capture: true });
 
 /* ---------- глобальні сповіщення ---------- */
 const Notify = {
-  unanswered: 0, urgent: 0, started: false,
+  unanswered: 0, urgent: 0, fresh: 0, started: false,
   async refresh() {
     if (!S.profile || S.profile.role === 'courier') return;
     const mins = num(S.settings.assistant?.urgent_minutes) || 10;
@@ -133,6 +157,8 @@ const Notify = {
     const lim = Date.now() - mins * 60000;
     this.unanswered = data.length;
     this.urgent = data.filter(c => c.urgent || (c.last_in_at && new Date(c.last_in_at).getTime() < lim)).length;
+    const { count } = await sb.from('conversations').select('id', { count: 'exact', head: true }).gt('unread', 0).neq('status', 'done');
+    this.fresh = count || 0;
     this.paint();
   },
   paint() {
@@ -146,7 +172,7 @@ const Notify = {
       if (!bar) { bar = document.createElement('a'); bar.id = 'urgbar'; bar.href = '#/inbox'; bar.onclick = () => { IB.filter = 'urgent'; }; $('#page').before(bar); }
       bar.innerHTML = `${ic('flame')}<span>${this.urgent} ${this.urgent === 1 ? 'клієнт чекає' : this.urgent < 5 ? 'клієнти чекають' : 'клієнтів чекають'} відповіді — відкрити переписки</span>`;
     } else if (bar) bar.remove();
-    for (const [k, n] of [['wait', this.unanswered], ['urgent', this.urgent]]) { const b = $(`.ib-filter button[data-f="${k}"] .cnt`); if (b) { b.textContent = n || ''; b.style.display = n ? '' : 'none'; } }
+    for (const [k, n] of [['new', this.fresh], ['wait', this.unanswered], ['urgent', this.urgent]]) { const b = $(`.ib-filter button[data-f="${k}"] .cnt`); if (b) { b.textContent = n || ''; b.style.display = n ? '' : 'none'; } }
   },
   start() {
     if (this.started || !S.profile || S.profile.role === 'courier') return;
@@ -180,7 +206,7 @@ PAGES.inbox = {
       ${IB.channels.length ? '' : `<div class="note" style="margin-bottom:12px">Канали ще не підключені. ${isOwner() ? '<a href="#/settings" onclick="PAGES.settings.tab=\'channels\'">Підключити Instagram, Telegram, Viber</a>' : 'Попросіть власника підключити їх у Налаштуваннях.'}</div>`}
       <div class="inbox">
         <div class="ib-list card"><input id="ibs" type="search" placeholder="Пошук: ім'я або текст…" value="${esc(IB.search)}">
-          <div class="chips ib-filter">${[['all', 'Усі'], ['wait', 'Чекають відповіді'], ['urgent', 'Термінові'], ['done', 'Завершені']].map(([k, v]) => `<button class="${IB.filter === k ? 'on' : ''}" data-f="${k}">${v}${k === 'wait' || k === 'urgent' ? `<b class="cnt${k === 'urgent' ? ' urg' : ''}" style="display:none"></b>` : ''}</button>`).join('')}</div>
+          <div class="chips ib-filter">${[['all', 'Усі'], ['new', 'Непрочитані'], ['wait', 'Чекають відповіді'], ['urgent', 'Термінові'], ['done', 'Завершені']].map(([k, v]) => `<button class="${IB.filter === k ? 'on' : ''}" data-f="${k}">${v}${k === 'new' || k === 'wait' || k === 'urgent' ? `<b class="cnt ${k === 'urgent' ? 'urg' : k === 'new' ? 'new' : ''}" style="display:none"></b>` : ''}</button>`).join('')}</div>
           ${IB.channels.length > 1 ? `<div class="chips ib-chf" role="group" aria-label="Канал"><button class="${IB.channel ? '' : 'on'}" data-c="">Усі канали</button>${IB.channels.map(c => `<button class="${IB.channel === c.id ? 'on' : ''}" data-c="${c.id}" style="${chVars(c)}" title="${esc(c.name)}"><i class="chdot"></i><span>${esc(chShort(c, IB.channels))}</span></button>`).join('')}</div>` : ''}
           <div id="ibl"></div></div>
         <div class="ib-chat card" id="ibchat"><div class="empty">${ic('messages-square')}Оберіть розмову зліва</div></div>
@@ -202,6 +228,7 @@ PAGES.inbox = {
     if (IB.channel) r = r.eq('channel_id', IB.channel);
     if (IB.filter === 'done') r = r.eq('status', 'done'); else r = r.neq('status', 'done');
     if (IB.filter === 'wait' || IB.filter === 'urgent') r = r.eq('needs_reply', true);
+    if (IB.filter === 'new') r = r.gt('unread', 0);
     IB.list = await q(r);
     this.drawList();
   },
@@ -211,14 +238,14 @@ PAGES.inbox = {
     const s = IB.search.toLowerCase();
     let list = IB.list.filter(c => !s || (c.name || '').toLowerCase().includes(s) || (c.username || '').toLowerCase().includes(s) || (c.last_message_text || '').toLowerCase().includes(s));
     if (IB.filter === 'urgent') list = list.filter(c => this.isUrgent(c));
-    $('#ibl').innerHTML = list.map(c => { const urg = this.isUrgent(c); return `<div class="ib-item ${IB.conv?.id === c.id ? 'on' : ''} ${urg ? 'urg' : ''} ${c.needs_reply ? 'wait' : ''}" style="${chVars(c.channels)}" onclick="PAGES.inbox.open('${c.id}')">
+    $('#ibl').innerHTML = list.map(c => { const urg = this.isUrgent(c), un = c.unread > 0; return `<div class="ib-item ${IB.conv?.id === c.id ? 'on' : ''} ${urg ? 'urg' : ''} ${c.needs_reply ? 'wait' : ''} ${un ? 'unread' : ''}" style="${chVars(c.channels)}" onclick="PAGES.inbox.open('${c.id}')">
         ${avatar(c)}<div class="bd">
         <div class="row" style="flex-wrap:nowrap"><b class="sp" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.name || c.username || 'Клієнт')}</b><span class="small muted" style="white-space:nowrap">${ago(c.last_message_at)}</span></div>
         <div class="ib-ch">${chTag(c.channels)}${c.clients ? `<span class="small muted" title="Клієнт у базі">${ic('user', 'sm')} ${esc(c.clients.name || c.clients.phone)}</span>` : ''}</div>
         <div class="small ib-prev">${c.last_direction === 'out' ? ic('corner-down-left', 'sm') + ' ' : ''}${esc(c.last_message_text || '')}</div>
         ${urg ? `<div class="small ib-why">${ic('flame', 'sm')} ${esc(c.urgent_reason || c.ai_summary || 'чекає відповіді ' + ago(c.last_in_at || c.last_message_at))}</div>` : ''}
-        </div>${c.unread ? `<span class="nbadge ${urg ? 'urg' : ''}">${c.unread}</span>` : c.needs_reply ? `<span class="ib-dot" title="Чекає відповіді"></span>` : ''}
-      </div>`; }).join('') || `<div class="empty">${ic('check-check')}${IB.filter === 'wait' || IB.filter === 'urgent' ? 'Усім відповіли' : 'Розмов немає'}</div>`;
+        </div>${un ? `<span class="nbadge new" title="Непрочитані: цю розмову ще ніхто не відкривав">${c.unread}</span>` : ''}
+      </div>`; }).join('') || `<div class="empty">${ic('check-check')}${IB.filter === 'wait' || IB.filter === 'urgent' ? 'Усім відповіли' : IB.filter === 'new' ? 'Непрочитаних немає' : 'Розмов немає'}</div>`;
   },
   async open(id) {
     IB.conv = IB.list.find(c => c.id === id) || await q(sb.from('conversations').select('*, channels(id,name,kind,brand,color), clients(name,phone)').eq('id', id).single());
@@ -260,11 +287,14 @@ PAGES.inbox = {
       <div class="ib-comp"><textarea id="ibt" placeholder="Відповідь від «${esc(c.channels?.name || 'магазину')}»… (Ctrl+Enter — надіслати)" aria-label="Відповідь"></textarea>
         <div class="row"><button class="s" id="ibdraft" title="Помічник напише чернетку відповіді" onclick="PAGES.inbox.draft()">${ic('sparkles', 'sm')} Чернетка</button><button class="s" onclick="PAGES.inbox.side('pay')">${ic('credit-card', 'sm')} Оплата</button><button class="s" onclick="PAGES.inbox.side('photos')">${ic('image', 'sm')} Фото</button><button class="s" onclick="PAGES.inbox.note()">${ic('sticky-note', 'sm')} Нотатка</button><span class="sp"></span><button class="p" id="ibsend">${ic('send', 'sm')} Надіслати</button></div></div>`;
     if (draft) $('#ibt').value = draft;
+    $('#ibt').oninput = () => this.grow(); this.grow();
     const box = $('#ibm'); if (!keepScroll) box.scrollTop = box.scrollHeight;
     $$('#ibm img').forEach(i => i.addEventListener('load', () => { if (!keepScroll && box.scrollHeight - box.scrollTop - box.clientHeight < 400) box.scrollTop = box.scrollHeight; }, { once: true }));
     $('#ibt').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) this.send(); };
     $('#ibsend').onclick = () => this.send();
   },
+  // поле відповіді росте разом з текстом, щоб було видно все написане (довге повідомлення про оплату, чернетку)
+  grow() { const ta = $('#ibt'); if (!ta) return; ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, Math.max(150, Math.round(innerHeight * .42))) + 'px'; },
   onIncoming(m) {
     if (IB.conv?.id === m.conversation_id && !IB.msgs.find(x => x.id === m.id)) { IB.msgs.push(m); this.drawChat(); sb.from('conversations').update({ unread: 0 }).eq('id', m.conversation_id).then(() => {}); }
   },
@@ -290,7 +320,7 @@ PAGES.inbox = {
     const { data, error } = await fn('assistant', { action: 'draft', conversation_id: IB.conv.id, hint });
     if ($('#ibdraft')) $('#ibdraft').disabled = false;
     if (error) return toast(error, 'err');
-    if ($('#ibt')) { $('#ibt').value = data.text; $('#ibt').focus(); }
+    if ($('#ibt')) { $('#ibt').value = data.text; this.grow(); $('#ibt').focus(); }
   },
   async linkClient() {
     const c = IB.conv;
@@ -325,10 +355,11 @@ PAGES.inbox = {
     pop.innerHTML = `<label class="sw"><input type="checkbox" id="snd-on" ${c.on ? 'checked' : ''}><span class="sw-ui" aria-hidden="true"></span><span>Звук нових повідомлень</span></label>
       <div><div class="row" style="flex-wrap:nowrap"><label for="snd-vol" class="sp small muted">Гучність</label><output id="snd-out" for="snd-vol" class="small"><b>${c.vol}%</b></output></div>
         <div class="row vol" style="flex-wrap:nowrap">${ic('volume-x', 'sm')}<input type="range" id="snd-vol" class="sp" min="0" max="100" step="5" value="${c.vol}" ${c.on ? '' : 'disabled'}>${ic('volume-2', 'sm')}</div></div>
-      <button class="s" id="snd-test">${ic('play', 'sm')} Перевірити звук</button>
+      <div><div class="small muted" id="snd-tl" style="margin-bottom:6px">Звук: натисніть, щоб послухати й обрати</div>
+        <div class="tones" role="radiogroup" aria-labelledby="snd-tl">${Object.entries(TONES).map(([k, t]) => `<button class="s" role="radio" data-tone="${k}" aria-checked="${c.tone === k}">${esc(t.name)}</button>`).join('')}</div></div>
       <div class="pop-sep"></div>
       <div class="small" id="snd-perm">${perm === 'granted' ? `${ic('check', 'sm')} Сповіщення на екрані увімкнено: їх видно, коли CRM згорнута.` : perm === 'denied' ? 'Сповіщення на екрані заблоковані в браузері. Дозвольте їх для цього сайту в налаштуваннях браузера (значок замка біля адреси).' : perm === 'default' ? `<button class="s" id="snd-ask">${ic('bell', 'sm')} Показувати сповіщення на екрані</button>` : 'Цей браузер не показує сповіщення на екрані.'}</div>
-      <div class="small muted">Діє лише на цьому пристрої: у кожного своя гучність.</div>`;
+      <div class="small muted">Діє лише на цьому пристрої: у кожного свій звук і гучність.</div>`;
     document.body.appendChild(pop);
     const place = () => { const r = btn.getBoundingClientRect(), w = pop.offsetWidth; pop.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px'; pop.style.top = Math.min(r.bottom + 8, innerHeight - pop.offsetHeight - 8) + 'px'; };
     const sync = () => { const m = Sound.muted; btn.innerHTML = `${ic(m ? 'bell-off' : 'bell', 'sm')} <span>${m ? 'Звук вимкнено' : 'Сповіщення'}</span>`; };
@@ -340,7 +371,7 @@ PAGES.inbox = {
     $('#snd-on', pop).onchange = e => { Sound.save({ on: e.target.checked }); $('#snd-vol', pop).disabled = !e.target.checked; sync(); if (e.target.checked) Sound.play(true); };
     $('#snd-vol', pop).oninput = e => { const v = +e.target.value; Sound.save({ vol: v }); $('#snd-out', pop).innerHTML = `<b>${v}%</b>`; sync(); };
     $('#snd-vol', pop).onchange = () => { if (Sound.cfg.vol) Sound.play(true); };
-    $('#snd-test', pop).onclick = () => { if (Sound.muted) toast('Звук вимкнено: увімкніть його і додайте гучність', 'err'); else Sound.play(true); };
+    $$('[data-tone]', pop).forEach(b => b.onclick = () => { Sound.save({ tone: b.dataset.tone }); $$('[data-tone]', pop).forEach(x => x.setAttribute('aria-checked', x === b)); if (Sound.muted) toast('Звук вимкнено: увімкніть його і додайте гучність', 'err'); else Sound.play(true); });
     if ($('#snd-ask', pop)) $('#snd-ask', pop).onclick = () => N.requestPermission().then(p => { $('#snd-perm', pop).innerHTML = p === 'granted' ? `${ic('check', 'sm')} Сповіщення на екрані увімкнено.` : 'Браузер не дозволив сповіщення. Дозвольте їх для цього сайту (значок замка біля адреси).'; });
     $('#snd-on', pop).focus();
   },
@@ -350,7 +381,7 @@ PAGES.inbox = {
     const el = $('#ibside'); if (!el) return;
     el.innerHTML = `<div class="tabs" style="margin-bottom:12px">${[['assistant', 'sparkles', 'Помічник'], ['pay', 'credit-card', 'Оплата'], ['photos', 'image', 'Фото']].map(([k, i, v]) => `<button class="${IB.side === k ? 'on' : ''}" onclick="PAGES.inbox.side('${k}')">${ic(i, 'sm')} ${v}</button>`).join('')}<span class="sp"></span><button class="s i ghost ib-close" aria-label="Закрити" onclick="PAGES.inbox.toggleSide()">${ic('x', 'sm')}</button></div><div id="ibsb"></div>`;
     const box = $('#ibsb');
-    if (IB.side === 'pay') return payPanel(box, { onInsert: txt => { if (!$('#ibt')) return toast('Оберіть розмову', 'err'); $('#ibt').value = ($('#ibt').value ? $('#ibt').value + '\n\n' : '') + txt; $('.inbox').classList.remove('side-open'); $('#ibt').focus(); } });
+    if (IB.side === 'pay') return payPanel(box, { onInsert: txt => { if (!$('#ibt')) return toast('Оберіть розмову', 'err'); $('#ibt').value = ($('#ibt').value ? $('#ibt').value + '\n\n' : '') + txt; $('.inbox').classList.remove('side-open'); this.grow(); $('#ibt').focus(); } });
     if (IB.side === 'photos') return PAGES.photos.picker(box, {
       canSend: () => !!IB.conv,
       onSend: async urls => { if (!IB.conv) return toast('Оберіть розмову', 'err'); let ok = 0; for (const u of urls) { if (await this.send(u)) ok++; else break; } if (ok) toast(ok === 1 ? 'Фото надіслано' : `Надіслано фото: ${ok}`); $('.inbox')?.classList.remove('side-open'); },
