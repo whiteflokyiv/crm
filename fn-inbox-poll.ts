@@ -27,6 +27,59 @@ async function triage(convId: string) {
   } catch { /* ignore */ }
 }
 
+// Поля повідомлення. Допис, Reels чи відповідь на історію Instagram віддає окремими полями (shares, story),
+// і лише якщо їх попросити. Набори йдуть від повного до найпростішого: якщо Meta не знає поля — беремо наступний.
+const FIELD_SETS = [
+  'id,created_time,from,to,message,is_unsupported,attachments{image_data,file_url,video_data},shares{link,name,description,type,url},story',
+  'id,created_time,from,to,message,is_unsupported,attachments{image_data,file_url,video_data},shares{link},story',
+  'id,created_time,from,to,message,attachments{image_data,file_url,video_data},shares{link}',
+  'id,created_time,from,to,message,attachments{image_data,file_url,video_data}',
+];
+
+// вкладення повідомлення: фото/відео/файл, поширений допис або Reels, історія
+function attachmentsOf(m: any): { att: any[]; label: string } {
+  const media = (m.attachments?.data ?? []).map((a: any) => ({ type: a.image_data ? 'image' : a.video_data ? 'video' : 'file', url: a.image_data?.url ?? a.video_data?.url ?? a.file_url }));
+  const shares = (m.shares?.data ?? []).map((s: any) => ({ type: 'share', kind: s.type ?? null, url: s.url ?? s.link ?? null, name: s.name ?? null, text: s.description ? String(s.description).slice(0, 300) : null })).filter((s: any) => s.url || s.name);
+  const st = m.story?.reply_to ?? m.story?.mention ?? null;
+  const story = st?.link ? [{ type: m.story?.mention ? 'story_mention' : 'story_reply', url: st.link }] : [];
+  const att = [...media, ...shares, ...story];
+  const label = media.length ? `[${media[0].type}]`
+    : shares.length ? (/reel/i.test(shares[0].kind ?? '') ? '[Reels з Instagram]' : '[допис з Instagram]')
+    : story.length ? (m.story?.mention ? '[згадка в історії]' : '[відповідь на історію]')
+    : m.is_unsupported ? '[вкладення, яке Instagram не передає: відкрийте розмову в Instagram]' : '[повідомлення]';
+  return { att, label };
+}
+
+// Фото товарів і букетів, які поки що показуються за посиланням із Flora24, копіюємо у власне сховище CRM,
+// щоб вони не зникли після відмови від Flora24. За один запуск — кілька штук, решта наступної хвилини.
+async function copyFloraPhotos(deadline: number, max = 10): Promise<number> {
+  let done = 0;
+  for (const [table, dir] of [['products', 'products/flora'], ['bouquets', 'bouquets/flora']] as const) {
+    if (done >= max || Date.now() > deadline) break;
+    const { data: rows } = await sb.from(table).select('id,photo_url,photo_src').like('photo_url', 'https://%flora24.online/%').limit(80);
+    const pick = [...(rows ?? [])].sort(() => Math.random() - 0.5).slice(0, max - done);
+    for (const r of pick) {
+      if (Date.now() > deadline) break;
+      try {
+        const res = await fetch(r.photo_url);
+        if (res.status === 404 || res.status === 410) { await sb.from(table).update({ photo_url: null }).eq('id', r.id).eq('photo_url', r.photo_url); continue; }
+        if (!res.ok) continue;
+        const ct = (res.headers.get('content-type') ?? 'image/jpeg').split(';')[0];
+        const buf = new Uint8Array(await res.arrayBuffer());
+        if (!/^image\//.test(ct) || buf.length < 200 || buf.length > 20_000_000) continue;
+        const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(r.photo_url)))].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 24);
+        const path = `${dir}/${hash}.${ct.includes('png') ? 'png' : ct.includes('webp') ? 'webp' : 'jpg'}`;
+        const up = await sb.storage.from('photos').upload(path, buf, { contentType: ct, upsert: true, cacheControl: '31536000' });
+        if (up.error) continue;
+        const url = sb.storage.from('photos').getPublicUrl(path).data.publicUrl;
+        await sb.from(table).update({ photo_url: url, photo_src: r.photo_src ?? r.photo_url }).eq('id', r.id).eq('photo_url', r.photo_url);
+        done++;
+      } catch { /* спробуємо наступного разу */ }
+    }
+  }
+  return done;
+}
+
 async function pollChannel(ch: any, sec: any) {
   const x = sec.extra ?? {};
   const fbMode = x.mode === 'fb';
@@ -35,11 +88,18 @@ async function pollChannel(ch: any, sec: any) {
   const ownId = String(fbMode ? x.ig_id : ch.external_id);
   const since = x.last_poll ? new Date(x.last_poll).getTime() - 60_000 : Date.now() - 2 * 86400_000; // перший раз — останні 2 доби
   const started = new Date().toISOString();
-  const fields = 'id,updated_time,participants,messages.limit(20){id,created_time,from,to,message,attachments{image_data,file_url,video_data}}';
-  const url = `${base}?platform=${ch.kind === 'facebook' ? 'messenger' : 'instagram'}&fields=${encodeURIComponent(fields)}&limit=25&access_token=${token}`;
-  const r = await fetch(url);
-  const j = await r.json();
+  let fi = Math.min(Math.max(Number(x.fields_i) || 0, 0), FIELD_SETS.length - 1);
+  let j: any = {};
+  for (; fi < FIELD_SETS.length; fi++) {
+    const fields = `id,updated_time,participants,messages.limit(20){${FIELD_SETS[fi]}}`;
+    const url = `${base}?platform=${ch.kind === 'facebook' ? 'messenger' : 'instagram'}&fields=${encodeURIComponent(fields)}&limit=25&access_token=${token}`;
+    j = await (await fetch(url)).json();
+    // (#100) — Meta не знає якогось поля: пробуємо простіший набір і запам'ятовуємо, який спрацював
+    if (j.error && Number(j.error.code) === 100 && fi < FIELD_SETS.length - 1) continue;
+    break;
+  }
   if (j.error) { await sb.from('channels').update({ last_error: j.error.message }).eq('id', ch.id); return 0; }
+  x.fields_i = fi;
   let added = 0;
   for (const c of j.data ?? []) {
     if (new Date(c.updated_time).getTime() < since) continue;
@@ -55,10 +115,14 @@ async function pollChannel(ch: any, sec: any) {
     let newIn = false;
     for (const m of msgs) {
       if (new Date(m.created_time).getTime() < since) continue;
-      const { data: dup } = await sb.from('messages').select('id').eq('conversation_id', conv.id).eq('external_id', m.id).maybeSingle();
-      if (dup) continue;
+      const { att, label } = attachmentsOf(m);
+      const { data: dup } = await sb.from('messages').select('id,text,attachments').eq('conversation_id', conv.id).eq('external_id', m.id).maybeSingle();
+      if (dup) {
+        // раніше збережене без допису чи історії — доповнюємо
+        if (att.length && !(dup.attachments ?? []).length) await sb.from('messages').update({ attachments: att, text: m.message || (/^\[.*\]$/.test(dup.text ?? '') ? label : dup.text) }).eq('id', dup.id);
+        continue;
+      }
       const dir = String(m.from?.id) === ownId ? 'out' : 'in';
-      const att = (m.attachments?.data ?? []).map((a: any) => ({ type: a.image_data ? 'image' : a.video_data ? 'video' : 'file', url: a.image_data?.url ?? a.video_data?.url ?? a.file_url }));
       if (dir === 'out') {
         // відповідь, щойно надіслана з CRM, уже записана — не дублюємо, лише запам'ятовуємо її номер у Meta
         const t = new Date(m.created_time).getTime();
@@ -67,7 +131,7 @@ async function pollChannel(ch: any, sec: any) {
         const same = (mine ?? []).find((x: any) => x.external_id !== m.id && ((m.message && x.text === m.message) || (!m.message && att.length && /^\[фото\]$/.test(x.text ?? ''))));
         if (same) { await sb.from('messages').update({ external_id: m.id }).eq('id', same.id); continue; }
       }
-      await sb.from('messages').insert({ conversation_id: conv.id, direction: dir, text: m.message || (att.length ? `[${att[0].type}]` : '[повідомлення]'), attachments: att, external_id: m.id, created_at: m.created_time });
+      await sb.from('messages').insert({ conversation_id: conv.id, direction: dir, text: m.message || label, attachments: att, external_id: m.id, created_at: m.created_time });
       added++; if (dir === 'in') newIn = true;
     }
     if (newIn) await triage(conv.id).catch(() => {});
@@ -82,10 +146,12 @@ Deno.serve(async (req) => {
   if (!okKey) return new Response('forbidden', { status: 403 });
   const { data: chans } = await sb.from('channels').select('*').in('kind', ['instagram', 'facebook']).eq('active', true).not('connected_at', 'is', null);
   const res: Record<string, unknown> = {};
+  const t0 = Date.now();
   for (const ch of chans ?? []) {
     const { data: sec } = await sb.from('channel_secrets').select('*').eq('channel_id', ch.id).maybeSingle();
     if (!sec?.token) continue;
     try { res[ch.name] = await pollChannel(ch, sec); } catch (e) { res[ch.name] = (e as Error).message; }
   }
+  try { const n = await copyFloraPhotos(t0 + 30_000); if (n) res['photos_copied'] = n; } catch (e) { res['photos_error'] = (e as Error).message; }
   return new Response(JSON.stringify(res), { headers: { 'content-type': 'application/json' } });
 });

@@ -13,6 +13,12 @@ insert into private.app_secrets (key, value)
 values ('flora', replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', ''))
 on conflict (key) do nothing;
 
+-- Звідки взято фото (адреса у Flora24): саме фото копіюється у сховище CRM
+alter table products add column if not exists photo_src text;
+alter table bouquets add column if not exists photo_src text;
+update products set photo_src = photo_url where photo_src is null and photo_url ~ '^https://[a-z0-9.-]*flora24\.online/';
+update bouquets set photo_src = photo_url where photo_src is null and photo_url ~ '^https://[a-z0-9.-]*flora24\.online/';
+
 create table if not exists flora_orders (
   n text primary key,
   href text,
@@ -98,18 +104,20 @@ begin
         from jsonb_to_recordset(p->'products'->'rows') as x(name text, category text, cost numeric, price numeric, photo text)
         where btrim(coalesce(x.name, '')) <> ''
       ), upd as (
-        -- фото з Flora24 підставляється, лише якщо в CRM свого фото немає (завантажене в CRM не перезаписується)
+        -- Фото з Flora24 підставляється, лише якщо в CRM свого фото немає (завантажене в CRM не перезаписується).
+        -- photo_src — адреса фото у Flora24; саме фото потім копіюється у сховище CRM (папка flora), тож повторно береться лише коли у Flora24 воно змінилось.
         update products pr set cost_price = src.cost, sale_price = src.price, category_id = coalesce(c.id, pr.category_id), is_active = true, external_ref = 'Flora24',
-               photo_url = case when src.photo is not null and (pr.photo_url is null or pr.photo_url ~ '^https://[a-z0-9.-]*flora24\.online/') then src.photo else pr.photo_url end
+               photo_url = case when src.photo is not null and pr.photo_src is distinct from src.photo and (pr.photo_url is null or pr.photo_url ~ 'flora24\.online/' or pr.photo_url like '%/flora/%') then src.photo else pr.photo_url end,
+               photo_src = case when src.photo is not null and pr.photo_src is distinct from src.photo and (pr.photo_url is null or pr.photo_url ~ 'flora24\.online/' or pr.photo_url like '%/flora/%') then src.photo else pr.photo_src end
         from src left join categories c on lower(c.name) = lower(src.category)
         where lower(btrim(pr.name)) = lower(src.name)
           and (pr.cost_price <> src.cost or pr.sale_price <> src.price or not pr.is_active or pr.external_ref is distinct from 'Flora24'
                or (c.id is not null and pr.category_id is distinct from c.id)
-               or (src.photo is not null and (pr.photo_url is null or (pr.photo_url ~ '^https://[a-z0-9.-]*flora24\.online/' and pr.photo_url <> src.photo))))
+               or (src.photo is not null and pr.photo_src is distinct from src.photo and (pr.photo_url is null or pr.photo_url ~ 'flora24\.online/' or pr.photo_url like '%/flora/%')))
         returning pr.id
       ), ins as (
-        insert into products (name, category_id, kind, cost_price, sale_price, external_ref, photo_url)
-        select src.name, c.id, coalesce(c.kind, _guess_kind(src.name)), src.cost, src.price, 'Flora24', src.photo
+        insert into products (name, category_id, kind, cost_price, sale_price, external_ref, photo_url, photo_src)
+        select src.name, c.id, coalesce(c.kind, _guess_kind(src.name)), src.cost, src.price, 'Flora24', src.photo, src.photo
         from src left join categories c on lower(c.name) = lower(src.category)
         where not exists (select 1 from products pr where lower(btrim(pr.name)) = lower(src.name))
         returning id
@@ -164,13 +172,14 @@ begin
         where coalesce(x.qty, 1) > 0 and btrim(coalesce(x.name, '')) <> ''
       ), upd as (
         update bouquets b set price = src.price, cost = case when src.cost > 0 then src.cost else b.cost end,
-          photo_url = coalesce(src.img, b.photo_url),
+          photo_url = case when src.img is not null and b.photo_src is distinct from src.img then src.img else b.photo_url end,
+          photo_src = case when src.img is not null and b.photo_src is distinct from src.img then src.img else b.photo_src end,
           status = case when b.status in ('sold', 'writeoff', 'disassembled') then 'showcase' else b.status end
         from src where b.external_ref = 'Flora24' and b.name = src.name
         returning b.id
       ), ins as (
-        insert into bouquets (shop_id, name, price, cost, photo_url, status, external_ref)
-        select v_shop, src.name, src.price, src.cost, src.img, 'showcase', 'Flora24' from src
+        insert into bouquets (shop_id, name, price, cost, photo_url, photo_src, status, external_ref)
+        select v_shop, src.name, src.price, src.cost, src.img, src.img, 'showcase', 'Flora24' from src
         where not exists (select 1 from bouquets b where b.external_ref = 'Flora24' and b.name = src.name)
         returning id
       )
