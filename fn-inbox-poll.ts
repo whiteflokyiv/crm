@@ -50,6 +50,27 @@ function attachmentsOf(m: any): { att: any[]; label: string } {
   return { att, label };
 }
 
+// Картинку допису чи історії Instagram віддає за тимчасовим посиланням. Зберігаємо її у сховищі CRM,
+// щоб у переписці було видно, на що відповів клієнт. Відео не зберігаємо (важке) — лишається посилання.
+async function keepMedia(att: any[], convId: string, mid: string) {
+  for (const a of att) {
+    if (!/^(share|story_reply|story_mention)$/.test(a.type ?? '') || !a.url || a.media) continue;
+    try {
+      const r = await fetch(a.url);
+      if (!r.ok) { await r.body?.cancel(); continue; }
+      const ct = (r.headers.get('content-type') ?? '').split(';')[0];
+      if (/^video\//.test(ct)) { a.media = 'video'; await r.body?.cancel(); continue; }
+      if (!/^image\//.test(ct)) { await r.body?.cancel(); continue; }
+      const buf = new Uint8Array(await r.arrayBuffer());
+      if (buf.length < 200 || buf.length > 6_000_000) continue;
+      const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(mid + a.type)))].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 24);
+      const path = `inbox/shared/${convId}/${hash}.${ct.includes('png') ? 'png' : ct.includes('webp') ? 'webp' : 'jpg'}`;
+      const up = await sb.storage.from('photos').upload(path, buf, { contentType: ct, upsert: true, cacheControl: '31536000' });
+      if (!up.error) { a.src = a.url; a.url = sb.storage.from('photos').getPublicUrl(path).data.publicUrl; a.media = 'image'; }
+    } catch { /* лишається посилання */ }
+  }
+}
+
 // Фото товарів і букетів, які поки що показуються за посиланням із Flora24, копіюємо у власне сховище CRM,
 // щоб вони не зникли після відмови від Flora24. За один запуск — кілька штук, решта наступної хвилини.
 async function copyFloraPhotos(deadline: number, max = 10): Promise<number> {
@@ -118,8 +139,13 @@ async function pollChannel(ch: any, sec: any) {
       const { att, label } = attachmentsOf(m);
       const { data: dup } = await sb.from('messages').select('id,text,attachments').eq('conversation_id', conv.id).eq('external_id', m.id).maybeSingle();
       if (dup) {
-        // раніше збережене без допису чи історії — доповнюємо
-        if (att.length && !(dup.attachments ?? []).length) await sb.from('messages').update({ attachments: att, text: m.message || (/^\[.*\]$/.test(dup.text ?? '') ? label : dup.text) }).eq('id', dup.id);
+        // раніше збережене без допису чи історії (або без збереженої картинки) — доповнюємо
+        const old: any[] = dup.attachments ?? [];
+        const needMedia = old.some((a) => /^(share|story_reply|story_mention)$/.test(a.type ?? '') && !a.media);
+        if (att.length && (!old.length || needMedia)) {
+          await keepMedia(att, conv.id, m.id);
+          await sb.from('messages').update({ attachments: att, text: m.message || (/^\[.*\]$/.test(dup.text ?? '') ? label : dup.text) }).eq('id', dup.id);
+        }
         continue;
       }
       const dir = String(m.from?.id) === ownId ? 'out' : 'in';
@@ -131,6 +157,7 @@ async function pollChannel(ch: any, sec: any) {
         const same = (mine ?? []).find((x: any) => x.external_id !== m.id && ((m.message && x.text === m.message) || (!m.message && att.length && /^\[фото\]$/.test(x.text ?? ''))));
         if (same) { await sb.from('messages').update({ external_id: m.id }).eq('id', same.id); continue; }
       }
+      await keepMedia(att, conv.id, m.id);
       await sb.from('messages').insert({ conversation_id: conv.id, direction: dir, text: m.message || label, attachments: att, external_id: m.id, created_at: m.created_time });
       added++; if (dir === 'in') newIn = true;
     }
