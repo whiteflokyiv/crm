@@ -1,4 +1,4 @@
-/* ===== Переписки, сповіщення, помічник Claude, оплата IBAN ===== */
+/* ===== Переписки, сповіщення, помічник Claude, оплата за посиланням ===== */
 'use strict';
 /* виклик серверних функцій з нормальним текстом помилки */
 async function fn(name, body) {
@@ -11,8 +11,12 @@ async function fn(name, body) {
   if (data?.error) return { error: data.error };
   return { data };
 }
-const KIND_ICON = { instagram: '📸', telegram: '✈️', viber: '💜', facebook: '📘' };
-const IB = { conv: null, filter: 'all', channel: '', search: '', list: [], msgs: [], channels: [], side: 'assistant', sub: null, aiLog: [] };
+// іконки каналів — нейтральні, без логотипів
+const KIND_ICON = { instagram: 'aperture', telegram: 'send', viber: 'phone-call', facebook: 'message-circle' };
+const KIND_NAME = { instagram: 'Instagram', telegram: 'Telegram', viber: 'Viber', facebook: 'Facebook' };
+const kindIc = (k, cls) => ic(KIND_ICON[k] || 'message-circle', cls);
+const avatar = c => `<span class="av ${esc(c.channels?.kind || '')}">${esc(((c.name || c.username || '?').replace(/^@/, '')[0] || '?').toUpperCase())}${kindIc(c.channels?.kind)}</span>`;
+const IB = { conv: null, filter: 'all', channel: '', search: '', list: [], msgs: [], more: false, channels: [], side: 'assistant', aiLog: [] };
 
 /* ---------- короткі посилання на оплату (як на сторінці оплати) ---------- */
 const CP1251 = { 'Ё': 0xA8, 'ё': 0xB8, 'Є': 0xAA, 'є': 0xBA, 'І': 0xB2, 'і': 0xB3, 'Ї': 0xAF, 'ї': 0xBF, 'Ґ': 0xA5, 'ґ': 0xB4, '’': 0x92, 'ʼ': 0x92, "'": 0x27, '‘': 0x91, '«': 0xAB, '»': 0xBB, '№': 0xB9, '–': 0x96, '—': 0x97, '“': 0x93, '”': 0x94 };
@@ -37,14 +41,15 @@ window.ibanLink = (ent, amount, purpose) => nbuLink(ent, amount, purpose || S.se
 function payPanel(root, { amount = '', order = '', onInsert } = {}) {
   const sites = S.settings.payment_sites || [];
   const ents = S.entities.filter(e => e.iban);
+  if (!ents.length) { root.innerHTML = `<div class="empty">${ic('landmark')}Немає ФОП з IBAN. Власник додає їх у Налаштуваннях.</div>`; return; }
   const st = { site: sites[0], ent: ents.find(e => e.is_default) || ents[0] };
   root.innerHTML = `
-    <div class="small muted" style="margin-bottom:4px">Магазин</div><div class="chips" data-k="site">${sites.map((s, i) => `<button data-i="${i}" class="${i === 0 ? 'on' : ''}">${esc(s.label)}</button>`).join('')}</div>
-    <div class="small muted" style="margin:8px 0 4px">ФОП</div><div class="chips" data-k="ent">${ents.map(e => `<button data-id="${e.id}" class="${e === st.ent ? 'on' : ''}">${esc(e.name.replace(/^ФОП (\S+) (\S)\S* (\S)\S*$/, 'ФОП $1 $2.$3.'))}</button>`).join('')}</div>
-    <div class="form" style="margin-top:8px"><label class="f">Сума, ₴<input data-f="a" type="number" step="0.01" inputmode="decimal" value="${esc(amount)}"></label><label class="f">№ замовлення<input data-f="o" value="${esc(order)}"></label></div>
+    ${sites.length ? `<div class="small muted" style="margin-bottom:5px">Магазин</div><div class="chips" data-k="site">${sites.map((s, i) => `<button data-i="${i}" class="${i === 0 ? 'on' : ''}">${esc(s.label)}</button>`).join('')}</div>` : ''}
+    <div class="small muted" style="margin:10px 0 5px">ФОП-отримувач</div><div class="chips" data-k="ent">${ents.map(e => `<button data-id="${e.id}" class="${e === st.ent ? 'on' : ''}">${esc(e.name.replace(/^ФОП (\S+) (\S)\S* (\S)\S*$/, 'ФОП $1 $2.$3.'))}</button>`).join('')}</div>
+    <div class="form" style="margin-top:10px;grid-template-columns:1fr 1fr"><label class="f">Сума, ₴<input data-f="a" type="number" step="0.01" inputmode="decimal" value="${esc(amount)}"></label><label class="f">№ замовлення<input data-f="o" value="${esc(order)}"></label></div>
     <div class="qr" data-f="qr"></div><div class="small muted" data-f="pp" style="text-align:center"></div>
-    <div class="row" style="margin-top:6px"><input data-f="l" class="sp" readonly placeholder="Введіть суму"></div>
-    <div class="row" style="margin-top:6px"><button class="p" data-b="copy">Копіювати посилання</button><button data-b="msg">Копіювати повідомлення</button>${onInsert ? '<button data-b="ins">↩ У чат</button>' : ''}</div>`;
+    <div class="row" style="margin-top:8px"><input data-f="l" class="sp" readonly placeholder="Введіть суму" aria-label="Посилання"></div>
+    <div class="row" style="margin-top:8px"><button class="p" data-b="copy">${ic('copy', 'sm')} Посилання</button><button data-b="msg">${ic('copy', 'sm')} Повідомлення</button>${onInsert ? `<button data-b="ins">${ic('corner-down-left', 'sm')} У чат</button>` : ''}</div>`;
   const $f = k => $(`[data-f="${k}"]`, root);
   let text = '';
   const upd = () => {
@@ -52,21 +57,21 @@ function payPanel(root, { amount = '', order = '', onInsert } = {}) {
     $f('qr').innerHTML = ''; $f('l').value = ''; text = '';
     if (!(a > 0) || !st.ent) { $f('pp').textContent = 'Введіть суму — з’явиться QR-код і посилання'; return; }
     const L = payLinks(st.ent, st.site, a, o);
-    $f('l').value = L.link; $f('pp').textContent = `${money(a)} → ${st.ent.name} · ${L.purpose}`;
+    $f('l').value = L.link; $f('pp').textContent = `${money(a)} → ${st.ent.name}. ${L.purpose}`;
     if (window.QRCode) new QRCode($f('qr'), { text: L.nbu, width: 170, height: 170 });
     text = `Посилання на оплату ${money(a)}${o ? ` (замовлення №${o})` : ''} 💳\n${L.link}\n\nОтримувач: ${st.ent.name}\nIBAN: ${st.ent.iban}\nПризначення: ${L.purpose}\nПісля оплати надішліть, будь ласка, квитанцію 🌷`;
   };
   $$('[data-k="site"] button', root).forEach(b => b.onclick = () => { st.site = sites[+b.dataset.i]; $$('[data-k="site"] button', root).forEach(x => x.classList.toggle('on', x === b)); upd(); });
   $$('[data-k="ent"] button', root).forEach(b => b.onclick = () => { st.ent = ents.find(e => e.id === b.dataset.id); $$('[data-k="ent"] button', root).forEach(x => x.classList.toggle('on', x === b)); upd(); });
   $f('a').oninput = upd; $f('o').oninput = upd;
-  $('[data-b="copy"]', root).onclick = () => $f('l').value && copy($f('l').value);
-  $('[data-b="msg"]', root).onclick = () => text && copy(text);
-  if (onInsert) $('[data-b="ins"]', root).onclick = () => text && onInsert(text);
+  $('[data-b="copy"]', root).onclick = () => $f('l').value ? copy($f('l').value) : toast('Спочатку введіть суму', 'err');
+  $('[data-b="msg"]', root).onclick = () => text ? copy(text) : toast('Спочатку введіть суму', 'err');
+  if (onInsert) $('[data-b="ins"]', root).onclick = () => text ? onInsert(text) : toast('Спочатку введіть суму', 'err');
   upd();
 }
-// заміна старого вікна оплати в касі/замовленнях
+// вікно оплати в касі та замовленнях
 window.showIbanModal = (entityId, amount, purpose) => {
-  const m = modal('Посилання на оплату', '<div id="pp-root"></div>');
+  const m = modal('Оплата за посиланням', '<div id="pp-root"></div>');
   const order = (String(purpose || '').match(/№\s*(\S+)/) || [])[1] || '';
   payPanel($('#pp-root', m.el), { amount: amount ? r2(amount) : '', order });
 };
@@ -74,11 +79,11 @@ window.showIbanModal = (entityId, amount, purpose) => {
 /* ---------- глобальні сповіщення ---------- */
 const Notify = {
   unanswered: 0, urgent: 0, started: false,
-  beep() { try { const c = new (window.AudioContext || window.webkitAudioContext)(); const o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880; g.gain.value = 0.08; o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 0.18); } catch {} },
+  beep() { try { const c = new (window.AudioContext || window.webkitAudioContext)(); const o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880; g.gain.value = 0.08; o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 0.18); setTimeout(() => c.close(), 400); } catch {} },
   async refresh() {
     if (!S.profile || S.profile.role === 'courier') return;
     const mins = num(S.settings.assistant?.urgent_minutes) || 10;
-    const { data } = await sb.from('conversations').select('id,urgent,last_in_at').eq('last_direction', 'in').neq('status', 'done').limit(500);
+    const { data } = await sb.from('conversations').select('id,urgent,last_in_at').eq('needs_reply', true).neq('status', 'done').limit(500);
     if (!data) return;
     const lim = Date.now() - mins * 60000;
     this.unanswered = data.length;
@@ -86,15 +91,15 @@ const Notify = {
     this.paint();
   },
   paint() {
-    $$('a[href="#/inbox"]').forEach(a => {
+    $$('.side nav a[href="#/inbox"], .bottom a[href="#/inbox"]').forEach(a => {
       let b = $('.nbadge', a); if (!b) { b = document.createElement('b'); b.className = 'nbadge'; a.appendChild(b); }
       b.textContent = this.unanswered || ''; b.classList.toggle('urg', this.urgent > 0); b.style.display = this.unanswered ? '' : 'none';
     });
     let bar = $('#urgbar');
     const show = this.urgent > 0 && !location.hash.startsWith('#/inbox');
-    if (show && $('main')) {
-      if (!bar) { bar = document.createElement('a'); bar.id = 'urgbar'; bar.href = '#/inbox'; $('main').prepend(bar); }
-      bar.textContent = `⚠️ ${this.urgent} ${this.urgent === 1 ? 'клієнт чекає' : 'клієнти чекають'} відповіді — відкрити переписки`;
+    if (show && $('#page')) {
+      if (!bar) { bar = document.createElement('a'); bar.id = 'urgbar'; bar.href = '#/inbox'; bar.onclick = () => { IB.filter = 'urgent'; }; $('#page').before(bar); }
+      bar.innerHTML = `${ic('flame')}<span>${this.urgent} ${this.urgent === 1 ? 'клієнт чекає' : this.urgent < 5 ? 'клієнти чекають' : 'клієнтів чекають'} відповіді — відкрити переписки</span>`;
     } else if (bar) bar.remove();
   },
   start() {
@@ -102,8 +107,9 @@ const Notify = {
     this.started = true;
     sb.channel('inbox-global').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: 'direction=eq.in' }, async p => {
       const m = p.new;
+      if (Date.now() - new Date(m.created_at) > 10 * 60000) { this.refresh(); return; }   // історія, а не нове повідомлення
       const { data: c } = await sb.from('conversations').select('name,channels(name,kind)').eq('id', m.conversation_id).maybeSingle();
-      const title = `${KIND_ICON[c?.channels?.kind] || '💬'} ${c?.name || 'Клієнт'} · ${c?.channels?.name || ''}`;
+      const title = `${c?.name || 'Клієнт'} (${c?.channels?.name || 'переписка'})`;
       if (!(location.hash.startsWith('#/inbox') && IB.conv?.id === m.conversation_id && !document.hidden)) {
         this.beep(); toast(`${title}: ${(m.text || '').slice(0, 80)}`);
         if (window.Notification && Notification.permission === 'granted' && document.hidden) {
@@ -115,28 +121,27 @@ const Notify = {
       this.refresh();
     }).subscribe();
     this.refresh(); setInterval(() => this.refresh(), 60000);
-    window.addEventListener('hashchange', () => setTimeout(() => this.paint(), 50));
   },
 };
 
 /* ---------- сторінка «Переписки» ---------- */
 PAGES.inbox = {
   async render(el, id) {
-    IB.channels = await q(sb.from('channels').select('*').order('name'));
-    el.innerHTML = `<div class="row" style="margin-bottom:8px"><h1 class="sp" style="margin:0">Переписки</h1>
-        ${window.Notification && Notification.permission !== 'granted' ? '<button class="s" onclick="Notification.requestPermission().then(()=>route())">🔔 Увімкнути сповіщення</button>' : ''}
-        <button class="s" onclick="PAGES.inbox.toggleSide()">✨ Помічник / 💳 Оплата</button></div>
-      ${IB.channels.length ? '' : `<div class="card" style="margin-bottom:10px">Канали ще не підключені. ${isOwner() ? '<a href="#/settings" onclick="PAGES.settings.tab=\'channels\'">Підключити Instagram, Telegram, Viber →</a>' : 'Попросіть власника підключити їх у Налаштуваннях.'}</div>`}
+    IB.channels = (await q(sb.from('channels').select('*').order('name'))).filter(c => c.purpose !== 'photos');
+    el.innerHTML = `<div class="page-head"><h1>Переписки</h1>
+        ${window.Notification && Notification.permission !== 'granted' ? `<button onclick="Notification.requestPermission().then(()=>route())">${ic('bell', 'sm')} Увімкнути сповіщення</button>` : ''}
+        <button onclick="PAGES.inbox.toggleSide()">${ic('sparkles', 'sm')} Помічник, оплата, фото</button></div>
+      ${IB.channels.length ? '' : `<div class="note" style="margin-bottom:12px">Канали ще не підключені. ${isOwner() ? '<a href="#/settings" onclick="PAGES.settings.tab=\'channels\'">Підключити Instagram, Telegram, Viber</a>' : 'Попросіть власника підключити їх у Налаштуваннях.'}</div>`}
       <div class="inbox">
-        <div class="ib-list card"><input id="ibs" placeholder="Пошук…" value="${esc(IB.search)}">
-          <div class="chips" style="margin:8px 0">${[['all', 'Усі'], ['wait', 'Без відповіді'], ['urgent', '🔥 Терміново'], ['done', 'Завершені']].map(([k, v]) => `<button class="${IB.filter === k ? 'on' : ''}" data-f="${k}">${v}</button>`).join('')}</div>
-          <select id="ibc" style="width:100%;margin-bottom:6px"><option value="">Усі канали</option>${IB.channels.map(c => `<option value="${c.id}" ${IB.channel === c.id ? 'selected' : ''}>${KIND_ICON[c.kind]} ${esc(c.name)}</option>`).join('')}</select>
+        <div class="ib-list card"><input id="ibs" type="search" placeholder="Пошук: ім'я або текст…" value="${esc(IB.search)}">
+          <div class="chips" style="margin:9px 0">${[['all', 'Усі'], ['wait', 'Чекають відповіді'], ['urgent', 'Терміново'], ['done', 'Завершені']].map(([k, v]) => `<button class="${IB.filter === k ? 'on' : ''}" data-f="${k}">${v}</button>`).join('')}</div>
+          ${IB.channels.length > 1 ? `<select id="ibc" aria-label="Канал" style="width:100%;margin-bottom:8px"><option value="">Усі канали</option>${IB.channels.map(c => `<option value="${c.id}" ${IB.channel === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>` : ''}
           <div id="ibl"></div></div>
-        <div class="ib-chat card" id="ibchat"><div class="empty">Оберіть розмову зліва</div></div>
+        <div class="ib-chat card" id="ibchat"><div class="empty">${ic('messages-square')}Оберіть розмову зліва</div></div>
         <div class="ib-side card" id="ibside"></div>
       </div>`;
     $('#ibs', el).oninput = e => { IB.search = e.target.value; this.drawList(); };
-    $('#ibc', el).onchange = e => { IB.channel = e.target.value; this.loadList(); };
+    if ($('#ibc', el)) $('#ibc', el).onchange = e => { IB.channel = e.target.value; this.loadList(); };
     $$('.ib-list .chips button', el).forEach(b => b.onclick = () => { IB.filter = b.dataset.f; $$('.ib-list .chips button', el).forEach(x => x.classList.toggle('on', x === b)); this.loadList(); });
     this.drawSide();
     await this.loadList();
@@ -149,130 +154,151 @@ PAGES.inbox = {
     let r = sb.from('conversations').select('*, channels(name,kind,brand), clients(name,phone)').order('last_message_at', { ascending: false, nullsFirst: false }).limit(300);
     if (IB.channel) r = r.eq('channel_id', IB.channel);
     if (IB.filter === 'done') r = r.eq('status', 'done'); else r = r.neq('status', 'done');
-    if (IB.filter === 'wait' || IB.filter === 'urgent') r = r.eq('last_direction', 'in');
+    if (IB.filter === 'wait' || IB.filter === 'urgent') r = r.eq('needs_reply', true);
     IB.list = await q(r);
     this.drawList();
   },
-  isUrgent(c) { const mins = num(S.settings.assistant?.urgent_minutes) || 10; return c.last_direction === 'in' && c.status !== 'done' && (c.urgent || (c.last_in_at && Date.now() - new Date(c.last_in_at) > mins * 60000)); },
+  isUrgent(c) { const mins = num(S.settings.assistant?.urgent_minutes) || 10; return c.needs_reply && c.status !== 'done' && (c.urgent || (c.last_in_at && Date.now() - new Date(c.last_in_at) > mins * 60000)); },
   drawList() {
+    if (!$('#ibl')) return;
     const s = IB.search.toLowerCase();
     let list = IB.list.filter(c => !s || (c.name || '').toLowerCase().includes(s) || (c.username || '').toLowerCase().includes(s) || (c.last_message_text || '').toLowerCase().includes(s));
     if (IB.filter === 'urgent') list = list.filter(c => this.isUrgent(c));
-    const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'щойно' : m < 60 ? m + ' хв' : m < 1440 ? Math.round(m / 60) + ' год' : dd(t.slice(0, 10)); };
-    $('#ibl').innerHTML = list.map(c => `<div class="ib-item ${IB.conv?.id === c.id ? 'on' : ''} ${this.isUrgent(c) ? 'urg' : ''}" onclick="PAGES.inbox.open('${c.id}')">
-        <div class="row"><b class="sp">${KIND_ICON[c.channels?.kind] || '💬'} ${esc(c.name || c.username || 'Клієнт')}</b><span class="small muted">${ago(c.last_message_at)}</span></div>
-        <div class="small muted">${esc(c.channels?.name || '')}${c.clients ? ' · 👤 ' + esc(c.clients.name || c.clients.phone) : ''}</div>
-        <div class="small ib-prev">${c.last_direction === 'out' ? '↩ ' : ''}${esc(c.last_message_text || '')}</div>
-        ${c.unread ? `<span class="nbadge ${this.isUrgent(c) ? 'urg' : ''}">${c.unread}</span>` : ''}
-        ${this.isUrgent(c) && (c.urgent_reason || c.ai_summary) ? `<div class="small" style="color:var(--err)">🔥 ${esc(c.urgent_reason || c.ai_summary)}</div>` : ''}
-      </div>`).join('') || '<div class="empty">Немає розмов</div>';
+    $('#ibl').innerHTML = list.map(c => { const urg = this.isUrgent(c); return `<div class="ib-item ${IB.conv?.id === c.id ? 'on' : ''} ${urg ? 'urg' : ''} ${c.needs_reply ? 'wait' : ''}" onclick="PAGES.inbox.open('${c.id}')">
+        ${avatar(c)}<div class="bd">
+        <div class="row" style="flex-wrap:nowrap"><b class="sp" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.name || c.username || 'Клієнт')}</b><span class="small muted" style="white-space:nowrap">${ago(c.last_message_at)}</span></div>
+        <div class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.channels?.name || '')}${c.clients ? ', клієнт: ' + esc(c.clients.name || c.clients.phone) : ''}</div>
+        <div class="small ib-prev">${c.last_direction === 'out' ? ic('corner-down-left', 'sm') + ' ' : ''}${esc(c.last_message_text || '')}</div>
+        ${urg && (c.urgent_reason || c.ai_summary) ? `<div class="small" style="color:#B02A5E">${ic('flame', 'sm')} ${esc(c.urgent_reason || c.ai_summary)}</div>` : ''}
+        </div>${c.unread ? `<span class="nbadge ${urg ? 'urg' : ''}">${c.unread}</span>` : ''}
+      </div>`; }).join('') || `<div class="empty">${ic('check-check')}${IB.filter === 'wait' || IB.filter === 'urgent' ? 'Усім відповіли' : 'Розмов немає'}</div>`;
   },
   async open(id) {
     IB.conv = IB.list.find(c => c.id === id) || await q(sb.from('conversations').select('*, channels(name,kind,brand), clients(name,phone)').eq('id', id).single());
     $('.inbox')?.classList.add('has-conv');
-    IB.msgs = await q(sb.from('messages').select('*').eq('conversation_id', id).order('created_at').limit(500));
+    const rows = await q(sb.from('messages').select('*').eq('conversation_id', id).order('created_at', { ascending: false }).limit(200));
+    IB.more = rows.length === 200; IB.msgs = rows.reverse();
     if (IB.conv.unread) { await sb.from('conversations').update({ unread: 0 }).eq('id', id); IB.conv.unread = 0; Notify.refresh(); }
     this.drawChat(); this.drawList(); this.drawSide();
   },
-  drawChat() {
-    const c = IB.conv; if (!c) return;
-    const t = s => new Date(s).toLocaleString('uk-UA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    $('#ibchat').innerHTML = `<div class="row ib-head"><button class="s ib-back" onclick="IB.conv=null;$('.inbox').classList.remove('has-conv')">‹</button>
-        <div class="sp"><b>${KIND_ICON[c.channels?.kind] || ''} ${esc(c.name || c.username || 'Клієнт')}</b> ${c.username ? `<span class="small muted">${esc(c.username.startsWith('@') ? c.username : '@' + c.username)}</span>` : ''}<div class="small muted">${esc(c.channels?.name || '')}${c.ai_summary ? ' · ' + esc(c.ai_summary) : ''}</div></div>
-        <button class="s" onclick="PAGES.inbox.linkClient()">👤 ${c.clients ? esc(c.clients.name || c.clients.phone) : 'Клієнт'}</button>
-        <button class="s" onclick="PAGES.inbox.newOrder()">+ Замовлення</button>
-        <button class="s" onclick="PAGES.inbox.setStatus('${c.status === 'done' ? 'open' : 'done'}')">${c.status === 'done' ? '↺ Відкрити' : '✓ Завершити'}</button></div>
-      <div class="ib-msgs" id="ibm">${IB.msgs.map(m => `<div class="msg ${m.direction}"><div class="bubble">${esc(m.text || '').replace(/(https?:\/\/\S+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>').replace(/\n/g, '<br>')}
-          ${(m.attachments || []).filter(a => a.url && /photo|image|picture/.test(a.type)).map(a => `<a href="${esc(a.url)}" target="_blank"><img src="${esc(a.url)}"></a>`).join('')}</div>
-          <div class="small muted">${t(m.created_at)}${m.direction === 'out' && m.sent_by ? ' · ' + esc(staffName(m.sent_by)) : ''}${m.direction === 'note' ? ' · нотатка' : ''}${m.status === 'error' ? ` · <span style="color:var(--err)">не надіслано: ${esc(m.error)}</span>` : ''}</div></div>`).join('') || '<div class="empty">Повідомлень ще немає</div>'}</div>
-      <div class="ib-comp"><textarea id="ibt" placeholder="Відповідь… (Ctrl+Enter — надіслати)"></textarea>
-        <div class="row"><button class="s" onclick="PAGES.inbox.draft()">✨ Чернетка від помічника</button><button class="s" onclick="PAGES.inbox.side('pay')">💳 Оплата</button><button class="s" onclick="PAGES.inbox.note()">📝 Нотатка</button><span class="sp"></span><button class="p" id="ibsend">Надіслати</button></div></div>`;
-    const box = $('#ibm'); box.scrollTop = box.scrollHeight;
+  async older() {
+    const first = IB.msgs[0]; if (!first) return;
+    const rows = await q(sb.from('messages').select('*').eq('conversation_id', IB.conv.id).lt('created_at', first.created_at).order('created_at', { ascending: false }).limit(200));
+    IB.more = rows.length === 200; IB.msgs = rows.reverse().concat(IB.msgs);
+    const box = $('#ibm'); const h = box.scrollHeight; this.drawChat(true); $('#ibm').scrollTop = $('#ibm').scrollHeight - h;
+  },
+  drawChat(keepScroll) {
+    const c = IB.conv; if (!c || !$('#ibchat')) return;
+    const tm = s => new Date(s).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
+    const day = s => { const d = new Date(s), t = localDate(), k = localDate(d); return k === t ? 'Сьогодні' : k === addDays(t, -1) ? 'Вчора' : d.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); };
+    const draft = $('#ibt')?.value || '';
+    let last = '';
+    const bubble = m => {
+      const atts = (m.attachments || []);
+      const imgs = atts.filter(a => a.url && /photo|image|picture/.test(a.type || ''));
+      const other = atts.filter(a => !(a.url && /photo|image|picture/.test(a.type || '')));
+      const text = esc(m.text || '').replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>').replace(/\n/g, '<br>');
+      return `${imgs.length && /^\[(image|photo|picture|фото)\]$/i.test(m.text || '') ? '' : text}${imgs.map(a => `<a href="${esc(a.url)}" target="_blank" rel="noopener"><img src="${esc(a.url)}" alt="Фото" loading="lazy"></a>`).join('')}${other.filter(a => a.url).map(a => `<div><a href="${esc(a.url)}" target="_blank" rel="noopener">${ic('external-link', 'sm')} вкладення</a></div>`).join('')}`;
+    };
+    $('#ibchat').innerHTML = `<div class="ib-head"><div class="row" style="flex-wrap:nowrap"><button class="i ib-back" aria-label="Назад" onclick="IB.conv=null;$('.inbox').classList.remove('has-conv')">${ic('chevron-left')}</button>
+        ${avatar(c)}<div class="sp" style="min-width:0"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>${esc(c.name || c.username || 'Клієнт')}</b> ${c.username ? `<span class="small muted">${esc(c.username.startsWith('@') ? c.username : '@' + c.username)}</span>` : ''}</div><div class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.channels?.name || '')}${c.ai_summary ? ' — ' + esc(c.ai_summary) : ''}</div></div>
+        <button class="s" onclick="PAGES.inbox.setStatus('${c.status === 'done' ? 'open' : 'done'}')">${c.status === 'done' ? ic('rotate-ccw', 'sm') + ' Відкрити знову' : ic('check-check', 'sm') + ' Завершити'}</button></div>
+        <div class="row" style="margin-top:8px"><button class="s" onclick="PAGES.inbox.linkClient()">${ic('user', 'sm')} ${c.clients ? esc(c.clients.name || c.clients.phone) : 'Клієнт'}</button>
+        <button class="s" onclick="PAGES.inbox.newOrder()">${ic('plus', 'sm')} Замовлення</button>
+        ${c.needs_reply && c.status !== 'done' ? `<button class="s" title="Клієнт не чекає відповіді (наприклад, подякував)" onclick="PAGES.inbox.noReply()">${ic('check', 'sm')} Відповідь не потрібна</button>` : ''}</div></div>
+      <div class="ib-msgs" id="ibm">${IB.more ? `<button class="s ghost" style="align-self:center" onclick="PAGES.inbox.older()">Показати раніші повідомлення</button>` : ''}
+        ${IB.msgs.map(m => { const d = day(m.created_at); const sep = d !== last ? `<div class="day-sep">${d}</div>` : ''; last = d; return `${sep}<div class="msg ${m.direction}"><div class="bubble">${bubble(m)}</div>
+          <div class="meta">${tm(m.created_at)}${m.direction === 'out' && m.sent_by ? ', ' + esc(staffName(m.sent_by)) : ''}${m.direction === 'note' ? ', нотатка для команди' : ''}${m.status === 'error' ? ` <span style="color:var(--err)">не надіслано: ${esc(m.error)}</span>` : ''}</div></div>`; }).join('') || `<div class="empty">Повідомлень ще немає</div>`}</div>
+      <div class="ib-comp"><textarea id="ibt" placeholder="Відповідь клієнту… (Ctrl+Enter — надіслати)" aria-label="Відповідь"></textarea>
+        <div class="row"><button class="s" id="ibdraft" title="Помічник напише чернетку відповіді" onclick="PAGES.inbox.draft()">${ic('sparkles', 'sm')} Чернетка</button><button class="s" onclick="PAGES.inbox.side('pay')">${ic('credit-card', 'sm')} Оплата</button><button class="s" onclick="PAGES.inbox.side('photos')">${ic('image', 'sm')} Фото</button><button class="s" onclick="PAGES.inbox.note()">${ic('sticky-note', 'sm')} Нотатка</button><span class="sp"></span><button class="p" id="ibsend">${ic('send', 'sm')} Надіслати</button></div></div>`;
+    if (draft) $('#ibt').value = draft;
+    const box = $('#ibm'); if (!keepScroll) box.scrollTop = box.scrollHeight;
+    $$('#ibm img').forEach(i => i.addEventListener('load', () => { if (!keepScroll && box.scrollHeight - box.scrollTop - box.clientHeight < 400) box.scrollTop = box.scrollHeight; }, { once: true }));
     $('#ibt').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) this.send(); };
     $('#ibsend').onclick = () => this.send();
   },
   onIncoming(m) {
-    if (IB.conv?.id === m.conversation_id) { IB.msgs.push(m); this.drawChatKeep(); sb.from('conversations').update({ unread: 0 }).eq('id', m.conversation_id); }
+    if (IB.conv?.id === m.conversation_id && !IB.msgs.find(x => x.id === m.id)) { IB.msgs.push(m); this.drawChat(); sb.from('conversations').update({ unread: 0 }).eq('id', m.conversation_id).then(() => {}); }
   },
-  drawChatKeep() { const v = $('#ibt')?.value || ''; this.drawChat(); if ($('#ibt')) $('#ibt').value = v; },
-  async send() {
-    const text = $('#ibt').value.trim(); if (!text || !IB.conv) return;
-    $('#ibsend').disabled = true;
-    const { error } = await fn('inbox-send', { action: 'send', conversation_id: IB.conv.id, text });
-    $('#ibsend').disabled = false;
-    if (error) toast('Не надіслано: ' + error, 'err'); else $('#ibt').value = '';
-    this.open(IB.conv.id);
+  async send(imageUrl) {
+    const text = imageUrl ? '' : $('#ibt').value.trim(); if ((!text && !imageUrl) || !IB.conv) return;
+    const btn = $('#ibsend'); if (btn) btn.disabled = true;
+    const { error } = await fn('inbox-send', { action: 'send', conversation_id: IB.conv.id, text, image_url: imageUrl || undefined });
+    if (btn) btn.disabled = false;
+    if (error) toast('Не надіслано: ' + error, 'err'); else if (!imageUrl && $('#ibt')) $('#ibt').value = '';
+    await this.open(IB.conv.id);
+    return !error;
   },
   async note() {
-    const text = $('#ibt').value.trim(); if (!text) return toast('Напишіть нотатку в полі відповіді', 'err');
+    const text = $('#ibt').value.trim(); if (!text) return toast('Напишіть нотатку в полі відповіді — її побачить лише команда', 'err');
     await q(sb.from('messages').insert({ conversation_id: IB.conv.id, direction: 'note', text, sent_by: S.user.id }));
     $('#ibt').value = ''; this.open(IB.conv.id);
   },
-  async setStatus(st) { await q(sb.from('conversations').update({ status: st, urgent: false }).eq('id', IB.conv.id)); IB.conv.status = st; await this.loadList(); this.drawChat(); Notify.refresh(); },
+  async setStatus(st) { await q(sb.from('conversations').update({ status: st, urgent: false, needs_reply: false }).eq('id', IB.conv.id)); Object.assign(IB.conv, { status: st, urgent: false, needs_reply: false }); await this.loadList(); this.drawChat(); Notify.refresh(); },
+  async noReply() { await q(sb.from('conversations').update({ needs_reply: false, urgent: false }).eq('id', IB.conv.id)); Object.assign(IB.conv, { needs_reply: false, urgent: false }); await this.loadList(); this.drawChat(); Notify.refresh(); },
   async draft(hint) {
     if (!IB.conv) return toast('Оберіть розмову', 'err');
-    const btn = event?.target; if (btn) btn.disabled = true; toast('Помічник пише чернетку…');
+    const btn = $('#ibdraft'); if (btn) btn.disabled = true; toast('Помічник пише чернетку…');
     const { data, error } = await fn('assistant', { action: 'draft', conversation_id: IB.conv.id, hint });
-    if (btn) btn.disabled = false;
+    if ($('#ibdraft')) $('#ibdraft').disabled = false;
     if (error) return toast(error, 'err');
     if ($('#ibt')) { $('#ibt').value = data.text; $('#ibt').focus(); }
   },
   async linkClient() {
     const c = IB.conv;
-    const m = modal('Клієнт розмови', `${c.clients ? `<p>Прив'язано: <b>${esc(c.clients.name || '')}</b> ${esc(c.clients.phone || '')} <a href="#/clients/${c.client_id}">картка →</a></p>` : ''}
-      <div class="row"><input id="lcq" class="sp" placeholder="Телефон або ім'я"><button id="lcs">Знайти</button></div><div id="lcr" style="margin-top:8px"></div>
-      <h3>Новий клієнт</h3><div class="form"><label class="f">Ім'я<input id="lcn" value="${esc(c.name || '')}"></label><label class="f">Телефон<input id="lcp"></label><label class="f">Instagram<input id="lci" value="${c.channels?.kind === 'instagram' ? esc(c.username || '') : ''}"></label></div>
-      <button class="p" style="margin-top:8px" id="lcc">Створити і прив'язати</button>`);
+    const m = modal('Клієнт розмови', `${c.clients ? `<p style="margin-top:0">Прив'язано: <b>${esc(c.clients.name || '')}</b> ${esc(c.clients.phone || '')} <a href="#/clients/${c.client_id}">відкрити картку</a></p>` : ''}
+      <div class="row"><input id="lcq" class="sp" type="search" placeholder="Телефон або ім'я"><button id="lcs">${ic('search', 'sm')} Знайти</button></div><div id="lcr" style="margin-top:8px"></div>
+      <h3>Новий клієнт</h3><div class="form"><label class="f">Ім'я<input id="lcn" value="${esc(c.name || '')}"></label><label class="f">Телефон<input id="lcp" inputmode="tel"></label><label class="f">Instagram<input id="lci" value="${c.channels?.kind === 'instagram' ? esc(c.username || '') : ''}"></label></div>
+      <button class="p" style="margin-top:12px" id="lcc">${ic('user-plus', 'sm')} Створити і прив'язати</button>`);
     const bind = async cid => { await q(sb.from('conversations').update({ client_id: cid }).eq('id', c.id)); m.close(); await this.loadList(); this.open(c.id); };
-    $('#lcs', m.el).onclick = async () => {
-      const v = $('#lcq', m.el).value.trim(); const d = v.replace(/\D/g, '');
-      const rows = await q(d.length >= 5 ? sb.from('clients').select('*').ilike('phone', `%${d.slice(-9)}%`).limit(10) : sb.from('clients').select('*').ilike('name', `%${v}%`).limit(10));
+    const find = async () => {
+      const v = $('#lcq', m.el).value.trim(); if (!v) return; const d = v.replace(/\D/g, '');
+      const rows = await q(d.length >= 5 ? sb.from('clients').select('*').ilike('phone', `%${d.slice(-9)}%`).limit(10) : sb.from('clients').select('*').ilike('name', `%${v.replace(/[%,()]/g, ' ')}%`).limit(10));
       $('#lcr', m.el).innerHTML = rows.map(r => `<div class="row cline"><span class="sp">${esc(r.name || '')} <span class="muted small">${esc(r.phone || '')}</span></span><button class="s" data-id="${r.id}">Прив'язати</button></div>`).join('') || '<span class="muted">Не знайдено</span>';
       $$('[data-id]', m.el).forEach(b => b.onclick = () => bind(b.dataset.id));
     };
+    $('#lcs', m.el).onclick = find; $('#lcq', m.el).onkeydown = e => { if (e.key === 'Enter') find(); };
     $('#lcc', m.el).onclick = async () => {
       const ph = PAGES.clients.normPhone($('#lcp', m.el).value);
-      const row = await q(sb.from('clients').insert({ name: $('#lcn', m.el).value || null, phone: ph || null, instagram: $('#lci', m.el).value || null, source: c.channels?.kind === 'instagram' ? 'instagram' : c.channels?.kind }).select().single());
+      if (ph) { const ex = await q(sb.from('clients').select('id').eq('phone', ph).maybeSingle()); if (ex) return bind(ex.id); }
+      const row = await q(sb.from('clients').insert({ name: $('#lcn', m.el).value || null, phone: ph || null, instagram: $('#lci', m.el).value || null, source: c.channels?.kind === 'facebook' ? 'other' : c.channels?.kind }).select().single());
       bind(row.id);
     };
   },
   newOrder() {
-    const c = IB.conv;
-    PAGES.orders.edit(null);
-    setTimeout(() => {
-      const f = $('#of'); if (!f) return;
-      const ch = { instagram: 'instagram', telegram: 'telegram', viber: 'viber', facebook: 'other' }[c.channels?.kind] || 'other';
-      $('[name="channel"]', f).value = ch;
-      if (c.clients?.phone) { $('#ocp').value = c.clients.phone; $('#ocp').dispatchEvent(new Event('change')); }
-      $('#ocn').value = c.clients?.name || c.name || '';
-      if (c.channels?.kind === 'instagram') $('#oci').value = c.username || '';
-    }, 400);
+    const c = IB.conv; if (!c) return;
+    const channel = { instagram: 'instagram', telegram: 'telegram', viber: 'viber', facebook: 'other' }[c.channels?.kind] || 'other';
+    PAGES.orders.edit(null, { channel, name: c.clients?.name || c.name || '', phone: c.clients?.phone || '', instagram: c.channels?.kind === 'instagram' ? c.username || '' : '' });
   },
   toggleSide() { $('.inbox')?.classList.toggle('side-open'); },
   side(tab) { IB.side = tab; $('.inbox')?.classList.add('side-open'); this.drawSide(); },
   drawSide() {
     const el = $('#ibside'); if (!el) return;
-    el.innerHTML = `<div class="tabs">${[['assistant', '✨ Помічник'], ['pay', '💳 Оплата IBAN']].map(([k, v]) => `<button class="${IB.side === k ? 'on' : ''}" onclick="PAGES.inbox.side('${k}')">${v}</button>`).join('')}<span class="sp"></span><button class="ib-close" onclick="PAGES.inbox.toggleSide()">✕</button></div><div id="ibsb"></div>`;
+    el.innerHTML = `<div class="tabs" style="margin-bottom:12px">${[['assistant', 'sparkles', 'Помічник'], ['pay', 'credit-card', 'Оплата'], ['photos', 'image', 'Фото']].map(([k, i, v]) => `<button class="${IB.side === k ? 'on' : ''}" onclick="PAGES.inbox.side('${k}')">${ic(i, 'sm')} ${v}</button>`).join('')}<span class="sp"></span><button class="s i ghost ib-close" aria-label="Закрити" onclick="PAGES.inbox.toggleSide()">${ic('x', 'sm')}</button></div><div id="ibsb"></div>`;
     const box = $('#ibsb');
-    if (IB.side === 'pay') return payPanel(box, { onInsert: txt => { if (!$('#ibt')) return toast('Оберіть розмову', 'err'); $('#ibt').value = ($('#ibt').value ? $('#ibt').value + '\n\n' : '') + txt; $('.inbox').classList.remove('side-open'); } });
+    if (IB.side === 'pay') return payPanel(box, { onInsert: txt => { if (!$('#ibt')) return toast('Оберіть розмову', 'err'); $('#ibt').value = ($('#ibt').value ? $('#ibt').value + '\n\n' : '') + txt; $('.inbox').classList.remove('side-open'); $('#ibt').focus(); } });
+    if (IB.side === 'photos') return PAGES.photos.picker(box, {
+      canSend: () => !!IB.conv,
+      onSend: async urls => { if (!IB.conv) return toast('Оберіть розмову', 'err'); let ok = 0; for (const u of urls) { if (await this.send(u)) ok++; else break; } if (ok) toast(ok === 1 ? 'Фото надіслано' : `Надіслано фото: ${ok}`); $('.inbox')?.classList.remove('side-open'); },
+    });
     box.innerHTML = `<div class="grid">
-      <button onclick="PAGES.inbox.triage(this)">🔥 Що терміново? Розібрати вхідні</button>
+      <button onclick="PAGES.inbox.triage(this)">${ic('flame', 'sm')} Що терміново? Розібрати вхідні</button>
       <div id="ibtri"></div>
-      ${IB.conv ? `<div class="card" style="padding:10px"><div class="small muted">Чернетка для «${esc(IB.conv.name || 'клієнта')}»</div>
-        <input id="ibhint" placeholder="Побажання: напр. запропонуй 25 троянд до 3000 грн" style="width:100%;margin:6px 0">
-        <button class="p" onclick="PAGES.inbox.draft($('#ibhint').value)">✨ Написати відповідь</button></div>` : ''}
+      ${IB.conv ? `<div class="card" style="padding:12px;box-shadow:none"><div class="small muted">Чернетка для «${esc(IB.conv.name || 'клієнта')}»</div>
+        <input id="ibhint" placeholder="Побажання: напр. запропонуй 25 троянд до 3000 грн" style="width:100%;margin:8px 0">
+        <button class="p" onclick="PAGES.inbox.draft($('#ibhint').value)">${ic('sparkles', 'sm')} Написати відповідь</button></div>` : ''}
       <div class="ai-log" id="ailog">${IB.aiLog.map(l => `<div class="msg ${l.r === 'u' ? 'out' : 'in'}"><div class="bubble">${esc(l.t).replace(/\n/g, '<br>')}</div></div>`).join('')}</div>
-      <div class="row"><input id="aiq" class="sp" placeholder="Спитати помічника…" onkeydown="if(event.key==='Enter')PAGES.inbox.ask()"><button onclick="PAGES.inbox.ask()">➤</button></div>
+      <div class="row" style="flex-wrap:nowrap"><input id="aiq" class="sp" placeholder="Спитати помічника…" onkeydown="if(event.key==='Enter')PAGES.inbox.ask()"><button class="i" aria-label="Спитати" onclick="PAGES.inbox.ask()">${ic('send')}</button></div>
       <div class="small muted">Напр.: «які замовлення сьогодні ще не оплачені?», «чим замінити півонії в букеті?», «перепиши відповідь ввічливіше».</div></div>`;
   },
   async triage(btn) {
     btn.disabled = true; $('#ibtri').innerHTML = '<div class="muted small">Помічник читає переписки…</div>';
     const { data, error } = await fn('assistant', { action: 'triage' });
     btn.disabled = false;
-    if (error) { $('#ibtri').innerHTML = `<div class="small" style="color:var(--err)">${esc(error)}</div>`; return; }
-    $('#ibtri').innerHTML = `<div class="small" style="margin-bottom:6px">${esc(data.summary || '')}</div>` + (data.items || []).map(it => {
+    if (error) { $('#ibtri').innerHTML = `<div class="note bad">${esc(error)}</div>`; return; }
+    $('#ibtri').innerHTML = `<div class="small" style="margin-bottom:8px">${esc(data.summary || '')}</div>` + (data.items || []).filter(it => it.needs_reply !== false).map(it => {
       const c = IB.list.find(x => x.id === it.id);
-      return `<div class="ib-item ${it.urgent ? 'urg' : ''}" onclick="PAGES.inbox.open('${it.id}')"><b>${it.urgent ? '🔥 ' : ''}${esc(c?.name || 'Клієнт')}</b><div class="small">${esc(it.reason || '')}</div><div class="small muted">→ ${esc(it.next || '')}</div></div>`;
+      return `<div class="ib-item ${it.urgent ? 'urg' : ''}" onclick="PAGES.inbox.open('${it.id}')"><div class="bd"><b>${it.urgent ? ic('flame', 'sm') + ' ' : ''}${esc(c?.name || 'Клієнт')}</b><div class="small">${esc(it.reason || '')}</div><div class="small muted">${esc(it.next || '')}</div></div></div>`;
     }).join('');
     this.loadList(); Notify.refresh();
   },
@@ -280,7 +306,7 @@ PAGES.inbox = {
     const qn = $('#aiq').value.trim(); if (!qn) return;
     IB.aiLog.push({ r: 'u', t: qn }); IB.aiLog.push({ r: 'a', t: '…' }); this.drawSide();
     const { data, error } = await fn('assistant', { action: 'ask', question: qn, conversation_id: IB.conv?.id });
-    IB.aiLog[IB.aiLog.length - 1].t = error ? '⚠️ ' + error : data.text;
+    IB.aiLog[IB.aiLog.length - 1].t = error ? 'Не вдалося: ' + error : data.text;
     this.drawSide(); const l = $('#ailog'); if (l) l.scrollTop = l.scrollHeight;
   },
 };
@@ -289,52 +315,53 @@ PAGES.inbox = {
 PAGES.channelsSettings = async box => {
   const rows = await q(sb.from('channels').select('*').order('created_at'));
   const a = S.settings.assistant || {};
-  box.innerHTML = `<div class="card"><h3>Канали переписок</h3><div class="tw"><table><tr><th>Канал</th><th>Бренд</th><th>Акаунт</th><th>Стан</th><th></th></tr>
-    ${rows.map(c => `<tr><td>${KIND_ICON[c.kind]} ${esc(c.name)}</td><td>${esc(c.brand || '')}</td><td>${esc(c.username || '')}</td><td>${c.connected_at ? '<span class="tag">підключено</span>' : '<span class="tag w">не підключено</span>'}${c.last_error ? `<div class="small" style="color:var(--err)">${esc(c.last_error)}</div>` : ''}</td>
-      <td><button class="s" onclick="PAGES.channelsConnect('${c.id}')">Підключити</button> <button class="s d" onclick="PAGES.channelsDelete('${c.id}')">✕</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Ще немає каналів</td></tr>'}</table></div>
-    <div class="row" style="margin-top:10px"><button onclick="PAGES.channelsAdd('instagram')">+ Instagram</button><button onclick="PAGES.channelsAdd('telegram')">+ Telegram-бот</button><button onclick="PAGES.channelsAdd('viber')">+ Viber-бот</button><button onclick="PAGES.channelsAdd('facebook')">+ Facebook</button></div></div>
+  const own = isOwner();
+  box.innerHTML = `<div class="card"><h3>Канали</h3><div class="tw"><table><tr><th>Канал</th><th>Для чого</th><th>Акаунт</th><th>Стан</th><th></th></tr>
+    ${rows.map(c => `<tr><td>${kindIc(c.kind, 'sm')} <b>${esc(c.name)}</b><div class="small muted">${esc(c.brand || '')}</div></td><td class="small">${c.purpose === 'photos' ? 'фото з групи → папки' : 'переписка з клієнтами'}</td><td>${esc(c.username || '')}</td><td>${c.connected_at ? '<span class="tag">підключено</span>' : '<span class="tag w">не підключено</span>'}${c.last_error ? `<div class="small" style="color:var(--err)">${esc(c.last_error)}</div>` : ''}</td>
+      <td class="num" style="white-space:nowrap">${own ? `<button class="s" onclick="PAGES.channelsConnect('${c.id}')">${ic('plug', 'sm')} Підключити</button> <button class="s i d" aria-label="Видалити" onclick="PAGES.channelsDelete('${c.id}')">${ic('trash-2', 'sm')}</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Ще немає каналів</td></tr>'}</table></div>
+    ${own ? `<div class="row" style="margin-top:12px"><button onclick="PAGES.channelsAdd('instagram')">${ic('plus', 'sm')} Instagram</button><button onclick="PAGES.channelsAdd('telegram')">${ic('plus', 'sm')} Telegram-бот</button><button onclick="PAGES.channelsAdd('viber')">${ic('plus', 'sm')} Viber-бот</button><button onclick="PAGES.channelsAdd('facebook')">${ic('plus', 'sm')} Facebook</button><button onclick="PAGES.channelsAdd('telegram','photos')">${ic('images', 'sm')} Telegram-група з фото</button></div>` : '<p class="small muted">Підключає канали власник.</p>'}</div>
     <div class="card" style="margin-top:12px"><h3>Помічник Claude</h3>
-      <label class="f">«Терміново», якщо клієнт чекає відповіді довше, хв<input id="asm" type="number" value="${esc(a.urgent_minutes ?? 10)}" style="max-width:120px"></label>
-      <label class="f" style="margin-top:8px">Інструкція для помічника (стиль відповідей, правила магазину)<textarea id="asp" style="min-height:160px">${esc(a.prompt || '')}</textarea></label>
-      <button class="p" style="margin-top:8px" onclick="PAGES.settings.saveSetting('assistant',{...S.settings.assistant,urgent_minutes:num($('#asm').value)||10,prompt:$('#asp').value})">Зберегти</button>
-      <p class="small muted">Помічнику потрібен ключ Anthropic API (console.anthropic.com → API Keys). Власник додає його в Supabase → Edge Functions → Secrets як <b>ANTHROPIC_API_KEY</b>. Ключ ніколи не потрапляє в браузер.</p></div>`;
+      <label class="f">Вважати терміновим, якщо клієнт чекає відповіді довше, хв<input id="asm" type="number" value="${esc(a.urgent_minutes ?? 10)}" style="max-width:130px"></label>
+      <label class="f" style="margin-top:10px">Інструкція для помічника: стиль відповідей, правила магазину<textarea id="asp" style="min-height:170px">${esc(a.prompt || '')}</textarea></label>
+      <button class="p" style="margin-top:12px" onclick="PAGES.settings.saveSetting('assistant',{...S.settings.assistant,urgent_minutes:num($('#asm').value)||10,prompt:$('#asp').value})">Зберегти</button>
+      <p class="small muted">Помічник працює через ключ Anthropic API, який зберігається на сервері (Supabase → Edge Functions → Secrets, <b>ANTHROPIC_API_KEY</b>) і ніколи не потрапляє в браузер.</p></div>`;
 };
-PAGES.channelsAdd = kind => {
-  const def = { instagram: 'Instagram', telegram: 'Telegram', viber: 'Viber', facebook: 'Facebook' }[kind];
+PAGES.channelsAdd = (kind, purpose = 'chat') => {
+  const def = purpose === 'photos' ? 'Фото з Telegram' : KIND_NAME[kind];
   const brands = (S.settings.payment_sites || []).map(s => s.label);
-  const m = modal(`Новий канал: ${def}`, `<div class="form"><label class="f">Бренд<select id="chb">${brands.map(b => `<option>${esc(b)}</option>`).join('')}<option>Second Flowers</option></select></label>
-    <label class="f">Назва<input id="chn" value="${def} ${esc(brands[0] || '')}"></label></div><button class="p" style="margin-top:10px" id="chs">Створити</button>`);
-  $('#chb', m.el).onchange = e => $('#chn', m.el).value = `${def} ${e.target.value}`;
+  const m = modal(purpose === 'photos' ? 'Telegram-група з фото' : `Новий канал: ${def}`, `<div class="form"><label class="f">Бренд<select id="chb">${brands.map(b => `<option>${esc(b)}</option>`).join('')}<option>Second Flowers</option></select></label>
+    <label class="f">Назва<input id="chn" value="${purpose === 'photos' ? def : def + ' ' + esc(brands[0] || '')}"></label></div><button class="p" style="margin-top:12px" id="chs">Далі</button>`);
+  if (purpose !== 'photos') $('#chb', m.el).onchange = e => $('#chn', m.el).value = `${def} ${e.target.value}`;
   $('#chs', m.el).onclick = async () => {
-    const row = await q(sb.from('channels').insert({ kind, name: $('#chn', m.el).value, brand: $('#chb', m.el).value, shop_id: S.shop || null }).select().single());
-    m.close(); PAGES.channelsConnect(row.id);
+    const row = await q(sb.from('channels').insert({ kind, purpose, name: $('#chn', m.el).value || def, brand: $('#chb', m.el).value, shop_id: S.shop || null }).select().single());
+    m.close(); await route(); PAGES.channelsConnect(row.id);
   };
 };
-PAGES.channelsDelete = async id => { if (await confirmBox('Видалити канал разом з його перепискою в CRM?')) { await q(sb.from('channels').delete().eq('id', id)); route(); } };
+PAGES.channelsDelete = async id => { if (await confirmBox('Видалити канал разом з його перепискою в CRM?', { ok: 'Видалити канал', danger: true })) { await q(sb.from('channels').delete().eq('id', id)); route(); } };
 PAGES.channelsConnect = async id => {
   const c = (await q(sb.from('channels').select('*').eq('id', id).single()));
-  const help = {
+  const help = c.purpose === 'photos' ? `<ol class="small"><li>У Telegram відкрийте <b>@BotFather</b> → /newbot → придумайте назву (напр. «White Flo фото»).</li><li>Там само: /mybots → ваш бот → Bot Settings → <b>Group Privacy → Turn off</b> — інакше бот не бачить фото в групі.</li><li>Додайте бота у вашу групу з фото (у групі з темами — зробіть адміністратором).</li><li>Вставте токен бота нижче.</li></ol><p class="small muted">Кожне нове фото з групи з'явиться в розділі «Фото»: окрема папка на групу або на тему групи. Старі фото бот не бачить — їх можна завантажити в «Фото» цілою папкою з вивантаження Telegram.</p>` : {
     telegram: `<ol class="small"><li>Відкрийте в Telegram <b>@BotFather</b> → /newbot → придумайте назву (напр. «White Flo Kyiv»).</li><li>Скопіюйте токен, який він видасть, і вставте нижче.</li><li>Клієнти пишуть боту — повідомлення з'являються тут. (Можна підключити бота до бізнес-акаунта Telegram: Налаштування → Telegram для бізнесу → Чат-боти.)</li></ol>`,
     viber: `<ol class="small"><li>Створіть бота на <b>partners.viber.com</b> (Create Bot Account).</li><li>Скопіюйте «Token» і вставте нижче.</li></ol>`,
-    instagram: `<ol class="small"><li>Відкрийте <a href="https://business.facebook.com/latest/settings/system_users" target="_blank">Meta Business Suite → Налаштування → Системні користувачі</a> (компанія WHITE FLO).</li><li>Оберіть <b>WhiteFloDirectBot</b> → «Призначити об'єкти»: додайте <b>сторінки</b> Facebook і <b>акаунти Instagram</b> White Flo та Broom Room (повний доступ).</li><li>«Створити маркер» → застосунок <b>Flowers Direct Agent</b> → термін «Ніколи» → дозволи: instagram_basic, instagram_manage_messages, pages_show_list, pages_manage_metadata, pages_messaging, business_management.</li><li>Скопіюйте маркер і вставте нижче. Для другого акаунта Instagram вставляти ще раз не треба — залиште поле порожнім.</li></ol><p class="small muted">Нові повідомлення CRM забирає сама раз на хвилину.</p>`,
+    instagram: `<ol class="small"><li>Відкрийте <a href="https://business.facebook.com/latest/settings/system_users" target="_blank" rel="noopener">Meta Business Suite → Налаштування → Системні користувачі</a> (компанія WHITE FLO).</li><li>Оберіть <b>WhiteFloDirectBot</b> → «Призначити об'єкти»: додайте <b>сторінки</b> Facebook і <b>акаунти Instagram</b> White Flo та Broom Room (повний доступ).</li><li>«Створити маркер» → застосунок <b>Flowers Direct Agent</b> → термін «Ніколи» → дозволи: instagram_basic, instagram_manage_messages, pages_show_list, pages_manage_metadata, pages_messaging, business_management.</li><li>Скопіюйте маркер і вставте нижче. Для другого акаунта Instagram вставляти ще раз не треба — залиште поле порожнім.</li></ol><p class="small muted">Нові повідомлення CRM забирає сама раз на хвилину.</p>`,
     facebook: `<ol class="small"><li>У тому ж застосунку Meta додайте продукт Messenger, згенеруйте токен сторінки.</li><li>Вебхук — та сама адреса і код, що й для Instagram (з'являться після підключення).</li></ol>`,
   }[c.kind];
   const m = modal(`Підключити: ${c.name}`, `${help}<label class="f">Токен<input id="cht" type="password" autocomplete="off" placeholder="${c.connected_at ? 'вже збережено — залиште порожнім, щоб перепідключити' : 'вставте токен'}"></label>
-    <button class="p" style="margin-top:10px" id="chc">Підключити</button><div id="chr" style="margin-top:10px"></div>`);
+    <button class="p" style="margin-top:12px" id="chc">${ic('plug', 'sm')} Підключити</button><div id="chr" style="margin-top:12px"></div>`);
   $('#chc', m.el).onclick = async e => {
-    e.target.disabled = true;
+    const btn = e.currentTarget; btn.disabled = true;
     const { data, error } = await fn('inbox-send', { action: 'connect', channel_id: id, token: $('#cht', m.el).value });
-    e.target.disabled = false;
-    if (error) { $('#chr', m.el).innerHTML = `<div style="color:var(--err)">${esc(error)}</div>`; return; }
+    btn.disabled = false;
+    if (error) { $('#chr', m.el).innerHTML = `<div class="note bad">${esc(error)}</div>`; return; }
     if (data.choose) {
-      $('#chr', m.el).innerHTML = `<p>Який акаунт підключити до «${esc(c.name)}»?</p>` + data.choose.map(a => `<button class="s" data-acc="${esc(a.id)}" style="margin:3px">${a.ig ? '📸 @' + esc(a.ig) : '📘'} · ${esc(a.page)}</button>`).join('');
+      $('#chr', m.el).innerHTML = `<p>Який акаунт підключити до «${esc(c.name)}»?</p>` + data.choose.map(a => `<button data-acc="${esc(a.id)}" style="margin:3px">${a.ig ? '@' + esc(a.ig) : esc(a.page)}${a.ig ? ` <span class="small muted">${esc(a.page)}</span>` : ''}</button>`).join('');
       $$('[data-acc]', m.el).forEach(b => b.onclick = async () => {
         b.disabled = true;
         const r2 = await fn('inbox-send', { action: 'connect', channel_id: id, account_id: b.dataset.acc });
-        $('#chr', m.el).innerHTML = r2.error ? `<div style="color:var(--err)">${esc(r2.error)}</div>` : `<div class="tag">✓ Підключено ${esc(r2.data.username || '')}</div><p class="small muted">Перші повідомлення з'являться в «Переписках» протягом хвилини.</p>`;
+        $('#chr', m.el).innerHTML = r2.error ? `<div class="note bad">${esc(r2.error)}</div>` : `<div class="note ok">Підключено ${esc(r2.data.username || '')}. Перші повідомлення з'являться в «Переписках» протягом хвилини.</div>`;
       });
       return;
     }
-    $('#chr', m.el).innerHTML = `<div class="tag">✓ Підключено ${esc(data.username || '')}</div>` + (['instagram', 'facebook'].includes(c.kind) ? '<p class="small muted">Перші повідомлення з’являться в «Переписках» протягом хвилини.</p>' : '');
+    $('#chr', m.el).innerHTML = `<div class="note ok">Підключено ${esc(data.username || '')}.${['instagram', 'facebook'].includes(c.kind) ? ' Перші повідомлення з’являться в «Переписках» протягом хвилини.' : c.purpose === 'photos' ? ' Надішліть будь-яке фото в групу — воно з’явиться в розділі «Фото».' : ''}</div>`;
   };
 };

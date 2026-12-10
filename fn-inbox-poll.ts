@@ -15,14 +15,15 @@ async function triage(convId: string) {
   const dialog = msgs.reverse().map((m) => `${m.direction === 'in' ? 'Клієнт' : 'Магазин'}: ${m.text ?? '[вкладення]'}`).join('\n');
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: Deno.env.get('ANTHROPIC_MODEL') ?? 'claude-sonnet-5-5', max_tokens: 200,
-      system: 'Ти сортуєш вхідні повідомлення квіткового магазину. Відповідай ЛИШЕ JSON: {"urgent":true|false,"reason":"до 8 слів","summary":"до 15 слів"}. Терміново: доставка сьогодні/за кілька годин, скарга, проблема з оплатою чи замовленням, клієнт чекає і нервує, готовий оплатити зараз.',
+    body: JSON.stringify({ model: Deno.env.get('ANTHROPIC_TRIAGE_MODEL') ?? 'claude-haiku-5-5', max_tokens: 200,
+      system: 'Ти сортуєш вхідні повідомлення квіткового магазину. Відповідай ЛИШЕ JSON: {"needs_reply":true|false,"urgent":true|false,"reason":"до 8 слів","summary":"до 15 слів"}. needs_reply=false, якщо останнє повідомлення клієнта не потребує відповіді: подяка, «ок», «добре», смайлик, реакція, підтвердження отримання, спам чи реклама. Терміново: доставка сьогодні/за кілька годин, скарга, проблема з оплатою чи замовленням, клієнт чекає і нервує, готовий оплатити зараз.',
       messages: [{ role: 'user', content: `Зараз ${new Date().toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv' })}.\n\n${dialog}` }] }),
   });
   if (!r.ok) return;
   try {
     const j = await r.json(); const out = JSON.parse((j.content?.[0]?.text ?? '').replace(/^[^{]*/, '').replace(/[^}]*$/, ''));
-    await sb.from('conversations').update({ urgent: !!out.urgent, urgent_reason: out.reason ?? null, ai_summary: out.summary ?? null }).eq('id', convId);
+    const needs = out.needs_reply !== false;
+    await sb.from('conversations').update({ urgent: needs && !!out.urgent, needs_reply: needs, urgent_reason: out.reason ?? null, ai_summary: out.summary ?? null }).eq('id', convId).eq('last_direction', 'in');
   } catch { /* ignore */ }
 }
 
@@ -58,6 +59,14 @@ async function pollChannel(ch: any, sec: any) {
       if (dup) continue;
       const dir = String(m.from?.id) === ownId ? 'out' : 'in';
       const att = (m.attachments?.data ?? []).map((a: any) => ({ type: a.image_data ? 'image' : a.video_data ? 'video' : 'file', url: a.image_data?.url ?? a.video_data?.url ?? a.file_url }));
+      if (dir === 'out') {
+        // відповідь, щойно надіслана з CRM, уже записана — не дублюємо, лише запам'ятовуємо її номер у Meta
+        const t = new Date(m.created_time).getTime();
+        const { data: mine } = await sb.from('messages').select('id,text,external_id,created_at').eq('conversation_id', conv.id).eq('direction', 'out').not('sent_by', 'is', null)
+          .gte('created_at', new Date(t - 180_000).toISOString()).lte('created_at', new Date(t + 180_000).toISOString());
+        const same = (mine ?? []).find((x: any) => x.external_id !== m.id && ((m.message && x.text === m.message) || (!m.message && att.length && /^\[фото\]$/.test(x.text ?? ''))));
+        if (same) { await sb.from('messages').update({ external_id: m.id }).eq('id', same.id); continue; }
+      }
       await sb.from('messages').insert({ conversation_id: conv.id, direction: dir, text: m.message || (att.length ? `[${att[0].type}]` : '[повідомлення]'), attachments: att, external_id: m.id, created_at: m.created_time });
       added++; if (dir === 'in') newIn = true;
     }

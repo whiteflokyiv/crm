@@ -4,52 +4,60 @@ PAGES.finance = {
   tab: 'sales', from: localDate(), to: localDate(),
   async render(el) {
     const tabs = { sales: 'Продажі', cash: 'Каса за період', expenses: 'Витрати' };
-    el.innerHTML = `<h1>Фінанси · ${esc(shopName(S.shop))}</h1><div class="tabs">${Object.entries(tabs).map(([k, v]) => `<button class="${this.tab === k ? 'on' : ''}" onclick="PAGES.finance.tab='${k}';route()">${v}</button>`).join('')}</div>
+    el.innerHTML = `<div class="page-head"><h1>Фінанси</h1>${S.shops.length > 1 ? `<span class="muted">${esc(shopName(S.shop))}</span>` : ''}</div><div class="tabs">${Object.entries(tabs).map(([k, v]) => `<button class="${this.tab === k ? 'on' : ''}" onclick="PAGES.finance.tab='${k}';route()">${v}</button>`).join('')}</div>
       <div class="row" style="margin-bottom:10px">${periodPicker('PAGES.finance')}</div><div id="fb"></div>`;
     await this[this.tab]($('#fb', el));
   },
   async sales(box) {
-    const rows = await q(sb.from('sales').select('*, clients(name,phone), sale_items(name,qty,price)').eq('shop_id', S.shop).gte('created_at', this.from + 'T00:00:00').lt('created_at', addDays(this.to, 1) + 'T00:00:00').order('created_at', { ascending: false }).limit(1000));
+    const rows = await qAll(() => sb.from('sales').select('*, clients(name,phone), sale_items(name,qty,price)').eq('shop_id', S.shop).gte('created_at', dayStart(this.from)).lt('created_at', dayStart(addDays(this.to, 1))).order('created_at', { ascending: false }), 4000);
     const ok = rows.filter(r => r.status === 'completed');
-    box.innerHTML = `<div class="small muted">Чеків ${ok.length} · виручка <b>${money(ok.reduce((a, r) => a + +r.total, 0))}</b> · валовий прибуток <b>${money(ok.reduce((a, r) => a + r.total - r.cost_total, 0))}</b></div>
-      <div class="card tw" style="margin-top:8px"><table><tr><th>№</th><th>Час</th><th>Позиції</th><th>Клієнт</th><th>Оплата</th><th>Продавець</th><th class="num">Сума</th><th></th></tr>
-      ${rows.map(s => `<tr style="${s.status === 'refunded' ? 'opacity:.5' : ''}"><td>${s.number}</td><td class="small">${dt(s.created_at)}</td><td class="small">${s.sale_items.map(i => `${esc(i.name)}×${qtyf(i.qty)}`).join(', ')}</td><td class="small">${esc(s.clients?.name || '')}</td><td>${PAY[s.payment_method]}</td><td class="small">${esc(staffName(s.created_by))}</td>
-        <td class="num">${money(s.total)}${+s.discount + +s.bonus_used ? `<div class="small muted">−${money(+s.discount + +s.bonus_used)}</div>` : ''}</td>
-        <td>${s.status === 'refunded' ? '<span class="tag e">повернення</span>' : `<button class="s" onclick="PAGES.finance.printSale('${s.id}')">🖨</button>${s.fiscal_id ? ' <span class="tag">фіск.</span>' : ''} ${isOwner() ? `<button class="s d" onclick="PAGES.finance.refund('${s.id}')">↩</button>` : ''}`}</td></tr>`).join('')}</table></div>`;
+    const rev = ok.reduce((a, r) => a + +r.total, 0), gross = ok.reduce((a, r) => a + r.total - r.cost_total, 0);
+    box.innerHTML = `<div class="grid g4"><div class="card kpi"><div class="v">${money(rev)}</div><div class="l">Виручка</div></div><div class="card kpi"><div class="v">${ok.length}</div><div class="l">Чеків, середній ${money(ok.length ? rev / ok.length : 0)}</div></div>
+      <div class="card kpi"><div class="v">${money(gross)}</div><div class="l">Валовий прибуток${rev ? ` (${Math.round(100 * gross / rev)}%)` : ''}</div></div></div>
+      ${rows.length >= 4000 ? '<div class="note" style="margin-top:10px">Показано перші 4000 продажів — звузьте період, щоб побачити решту.</div>' : ''}
+      ${rows.length ? `<div class="card tw" style="margin-top:12px"><table><tr><th>№</th><th>Час</th><th>Позиції</th><th>Клієнт і канал</th><th>Оплата</th><th>Хто</th><th class="num">Сума</th><th></th></tr>
+      ${rows.map(s => `<tr style="${s.status === 'refunded' ? 'opacity:.55' : ''}"><td><b>${s.number}</b>${s.external_ref ? `<div class="small muted">${esc(s.external_ref)}</div>` : ''}</td><td class="small" style="white-space:nowrap">${dt(s.created_at)}</td><td class="small">${s.sale_items.map(i => `${esc(i.name)} × ${qtyf(i.qty)}`).join(', ')}</td>
+        <td class="small">${esc(s.clients?.name || '')}<div class="muted">${esc(s.brand || chanLabel(s.channel))}</div></td><td>${PAY[s.payment_method] || esc(s.payment_method)}</td><td class="small">${esc(staffName(s.created_by) || (s.labels || []).filter(l => !/white|broom|second|листівк|фото|попередити/i.test(l)).join(', '))}</td>
+        <td class="num"><b>${money(s.total)}</b>${+s.discount + +s.bonus_used ? `<div class="small muted">знижка ${money(+s.discount + +s.bonus_used)}</div>` : ''}</td>
+        <td class="num" style="white-space:nowrap">${s.status === 'refunded' ? '<span class="tag e">повернення</span>' : `${s.fiscal_id ? '<span class="tag">фіск.</span> ' : ''}<button class="s i" aria-label="Друк чека" title="Друк чека" onclick="PAGES.finance.printSale('${s.id}')">${ic('printer', 'sm')}</button>${isManager() && !s.external_ref ? ` <button class="s i d" aria-label="Повернення" title="Оформити повернення" onclick="PAGES.finance.refund('${s.id}')">${ic('undo-2', 'sm')}</button>` : ''}`}</td></tr>`).join('')}</table></div>` : `<div class="card empty" style="margin-top:12px">${ic('receipt')}За цей період продажів немає</div>`}`;
   },
-  async refund(id) { if (!(await confirmBox('Оформити повернення? Товар повернеться на склад, бонуси скоригуються.'))) return; await q(sb.rpc('refund_sale', { p_id: id })); toast('Повернення оформлено'); route(); },
+  async refund(id) { if (!(await confirmBox('Оформити повернення? Товар повернеться на склад, бонуси скоригуються.', { ok: 'Оформити повернення', danger: true }))) return; await q(sb.rpc('refund_sale', { p_id: id })); toast('Повернення оформлено'); route(); },
   async cash(box) {
     const [pays, exps] = await Promise.all([
-      q(sb.from('payments').select('*').eq('shop_id', S.shop).gte('created_at', this.from + 'T00:00:00').lt('created_at', addDays(this.to, 1) + 'T00:00:00').limit(5000)),
-      q(sb.from('expenses').select('*').eq('shop_id', S.shop).gte('date', this.from).lte('date', this.to)),
+      qAll(() => sb.from('payments').select('*').eq('shop_id', S.shop).gte('created_at', dayStart(this.from)).lt('created_at', dayStart(addDays(this.to, 1))).order('created_at')),
+      qAll(() => sb.from('expenses').select('*').eq('shop_id', S.shop).gte('date', this.from).lte('date', this.to).order('date')),
     ]);
+    const fees = pays.reduce((a, p) => a + (+p.fee || 0), 0);
     const byM = {}; pays.forEach(p => byM[p.method] = (byM[p.method] || 0) + +p.amount);
     const exM = {}; exps.forEach(e => exM[e.method || 'cash'] = (exM[e.method || 'cash'] || 0) + +e.amount);
     const byE = {}; pays.forEach(p => { const k = S.entities.find(e => e.id === p.legal_entity_id)?.name || 'Без ФОП'; byE[k] = (byE[k] || 0) + +p.amount; });
     box.innerHTML = `<div class="grid g2"><div class="card"><h3>Надходження за способом оплати</h3><table><tr><th>Спосіб</th><th class="num">Надійшло</th><th class="num">Витрати</th><th class="num">Залишок</th></tr>
       ${Object.keys({ ...byM, ...exM }).map(k => `<tr><td>${PAY[k] || k}</td><td class="num">${money(byM[k] || 0)}</td><td class="num">${money(exM[k] || 0)}</td><td class="num"><b>${money((byM[k] || 0) - (exM[k] || 0))}</b></td></tr>`).join('')}</table>
       <p class="small muted">«Готівка: залишок» — скільки має бути в касі за період (без розмінної суми).</p></div>
-      <div class="card"><h3>За ФОП</h3>${Object.entries(byE).map(([k, v]) => `<div class="row"><span class="sp">${esc(k)}</span><b>${money(v)}</b></div>`).join('') || '<div class="muted">—</div>'}<p class="small muted">Для контролю ліміту єдиного податку.</p></div></div>`;
+      <div class="card"><h3>За ФОП</h3>${Object.entries(byE).map(([k, v]) => `<div class="row" style="padding:3px 0"><span class="sp">${esc(k)}</span><b>${money(v)}</b></div>`).join('') || '<div class="muted">Надходжень немає</div>'}<p class="small muted">Для контролю ліміту єдиного податку. «Без ФОП» — готівка та оплати, де рахунок невідомий.</p>
+        ${fees ? `<p class="small muted">Комісія банку за оплати за посиланням: ${money(fees)}.</p>` : ''}</div></div>`;
   },
   async expenses(box) {
     const [rows, cats] = await Promise.all([
       q(sb.from('expenses').select('*').eq('shop_id', S.shop).gte('date', this.from).lte('date', this.to).order('date', { ascending: false })),
       q(sb.from('expense_categories').select('*').order('name')),
     ]);
+    const isPo = e => cats.find(c => c.id === e.category_id)?.is_payout;
+    const total = rows.reduce((a, e) => a + +e.amount, 0), payout = rows.filter(isPo).reduce((a, e) => a + +e.amount, 0);
     box.innerHTML = `<div class="card"><div class="form">
       <label class="f">Категорія<select id="ec">${opt(cats, '')}</select></label><label class="f">Сума<input id="ea" type="number"></label>
       <label class="f">Дата<input id="ed" type="date" value="${localDate()}"></label><label class="f">Спосіб<select id="em">${optKV(PAY, 'cash')}</select></label>
-      <label class="f">Коментар<input id="en"></label></div><button class="p" style="margin-top:8px" id="eadd">+ Додати витрату</button></div>
+      <label class="f">Коментар<input id="en"></label></div><button class="p" style="margin-top:12px" id="eadd">${ic('plus', 'sm')} Додати витрату</button></div>
       <div class="card tw" style="margin-top:10px"><table><tr><th>Дата</th><th>Категорія</th><th>Коментар</th><th>Спосіб</th><th class="num">Сума</th><th></th></tr>
-      ${rows.map(e => `<tr><td>${dd(e.date)}</td><td>${esc(cats.find(c => c.id === e.category_id)?.name || '')}</td><td>${esc(e.note || '')}</td><td>${PAY[e.method] || ''}</td><td class="num">${money(e.amount)}</td><td><button class="s d" onclick="PAGES.finance.delExp('${e.id}')">✕</button></td></tr>`).join('')}
-      <tr><td colspan="4"><b>Разом</b></td><td class="num"><b>${money(rows.reduce((a, e) => a + +e.amount, 0))}</b></td><td></td></tr></table></div>`;
+      ${rows.map(e => { const c = cats.find(c => c.id === e.category_id); return `<tr><td style="white-space:nowrap">${dd(e.date)}</td><td>${esc(c?.name || '')}${c?.is_payout ? ' <span class="tag g">не витрата</span>' : ''}</td><td>${esc(e.note || '')}</td><td>${PAY[e.method] || ''}</td><td class="num">${money(e.amount)}</td><td class="num">${e.external_ref ? '<span class="tag g">Flora24</span>' : `<button class="s i d" aria-label="Видалити" onclick="PAGES.finance.delExp('${e.id}')">${ic('trash-2', 'sm')}</button>`}</td></tr>`; }).join('')}
+      <tr><td colspan="4"><b>Витрати разом</b>${payout ? `<div class="small muted">ще ${money(payout)} — не витрати (видача власникам, списання, враховані документами)</div>` : ''}</td><td class="num"><b>${money(total - payout)}</b></td><td></td></tr></table></div>`;
     $('#eadd').onclick = async () => {
       if (!num($('#ea').value)) return toast('Вкажіть суму', 'err');
       await q(sb.from('expenses').insert({ shop_id: S.shop, category_id: $('#ec').value || null, amount: num($('#ea').value), date: $('#ed').value, method: $('#em').value, note: $('#en').value, created_by: S.user.id }));
       toast('Додано'); route();
     };
   },
-  async delExp(id) { if (await confirmBox('Видалити витрату?')) { await q(sb.from('expenses').delete().eq('id', id)); route(); } },
+  async delExp(id) { if (await confirmBox('Видалити витрату?', { ok: 'Видалити', danger: true })) { await q(sb.from('expenses').delete().eq('id', id)); route(); } },
   async printSale(id) {
     const s = await q(sb.from('sales').select('*, sale_items(*)').eq('id', id).single());
     const shop = S.shops.find(x => x.id === s.shop_id) || {}; const ent = S.entities.find(e => e.id === s.legal_entity_id);
@@ -57,7 +65,7 @@ PAGES.finance = {
     w.document.write(`<html><head><title>Чек ${s.number}</title><style>body{font:13px monospace;width:280px;margin:10px}td{padding:2px 0}.r{text-align:right}</style></head><body>
       <center><b>${esc(shop.name || '')}</b><br>${esc(shop.address || '')}<br>${esc(ent?.name || '')}</center><hr>
       Чек №${s.number} · ${dt(s.created_at)}<hr><table width="100%">${s.sale_items.map(i => `<tr><td>${esc(i.name)}<br>${qtyf(i.qty)} × ${r2(i.price)}</td><td class="r">${r2(i.qty * i.price)}</td></tr>`).join('')}</table><hr>
-      ${+s.discount ? `Знижка: −${r2(s.discount)}<br>` : ''}${+s.bonus_used ? `Бонусами: −${r2(s.bonus_used)}<br>` : ''}<b>РАЗОМ: ${r2(s.total)} грн</b><br>Оплата: ${PAY[s.payment_method]}<hr><center>Дякуємо! 🌷<br>Це не фіскальний чек</center>
+      ${+s.discount ? `Знижка: −${r2(s.discount)}<br>` : ''}${+s.bonus_used ? `Бонусами: −${r2(s.bonus_used)}<br>` : ''}<b>РАЗОМ: ${r2(s.total)} грн</b><br>Оплата: ${PAY[s.payment_method] || s.payment_method}<hr><center>Дякуємо! 🌷<br>Це не фіскальний чек</center>
       <script>print()<\/script></body></html>`);
     w.document.close();
   },
@@ -83,34 +91,37 @@ PAGES.analytics = {
   from: addDays(localDate(), -29), to: localDate(), allShops: false, days: 14, cover: 7,
   async render(el, sub) {
     this.sub = sub || this.sub || 'report';
-    el.innerHTML = `<h1>Аналітика</h1><div class="tabs"><button class="${this.sub === 'report' ? 'on' : ''}" onclick="location.hash='#/analytics/report'">Звіт</button><button class="${this.sub === 'restock' ? 'on' : ''}" onclick="location.hash='#/analytics/restock'">Що докупити</button></div>
-      <div class="row" style="margin-bottom:10px">${this.sub === 'report' ? periodPicker('PAGES.analytics') : ''}<label class="small"><input type="checkbox" ${this.allShops ? 'checked' : ''} onchange="PAGES.analytics.allShops=this.checked;route()"> усі магазини</label></div><div id="ab"></div>`;
+    el.innerHTML = `<div class="page-head"><h1>Аналітика</h1></div><div class="tabs"><button class="${this.sub === 'report' ? 'on' : ''}" onclick="location.hash='#/analytics/report'">Звіт</button><button class="${this.sub === 'restock' ? 'on' : ''}" onclick="location.hash='#/analytics/restock'">Що докупити</button></div>
+      <div class="row" style="margin-bottom:10px">${this.sub === 'report' ? periodPicker('PAGES.analytics') : ''}${S.shops.length > 1 ? `<label class="small"><input type="checkbox" ${this.allShops ? 'checked' : ''} onchange="PAGES.analytics.allShops=this.checked;route()"> усі магазини</label>` : ''}</div><div id="ab"></div>`;
     const shop = this.allShops ? null : S.shop;
     if (this.sub === 'restock') return this.restock($('#ab', el), shop);
     const r = await q(sb.rpc('report', { p_from: this.from, p_to: this.to, p_shop: shop }));
     this._r = r;
-    const gross = r.revenue - r.cost, net = gross - r.writeoff_cost - r.expenses;
+    const gross = r.revenue - r.cost, net = gross - r.writeoff_cost - r.expenses - (+r.fees || 0);
     const bars = (list, lk, vk, fmt = money, lbl = x => x) => { const mx = Math.max(...list.map(x => +x[vk]), 1); return `<div class="bars">${list.map(x => `<div class="b"><span class="lbl" title="${esc(lbl(x[lk]))}">${esc(lbl(x[lk]))}</span><span class="bar" style="width:${Math.max(2, 60 * x[vk] / mx)}%"></span><span>${fmt(x[vk])}</span></div>`).join('') || '<span class="muted">—</span>'}</div>`; };
     $('#ab', el).innerHTML = `<div class="grid g4">
-      <div class="card kpi"><div class="v">${money(r.revenue)}</div><div class="l">Виручка</div></div>
+      <div class="card kpi hero"><div class="v">${money(r.revenue)}</div><div class="l">Виручка</div></div>
       <div class="card kpi"><div class="v">${r.checks}</div><div class="l">Чеків</div></div>
       <div class="card kpi"><div class="v">${money(r.avg_check)}</div><div class="l">Середній чек</div></div>
       <div class="card kpi"><div class="v">${money(gross)}</div><div class="l">Валовий прибуток (${r.revenue ? Math.round(100 * gross / r.revenue) : 0}%)</div></div>
       <div class="card kpi"><div class="v">${money(r.writeoff_cost)}</div><div class="l">Списання (${r.cost ? Math.round(100 * r.writeoff_cost / (r.cost + r.writeoff_cost)) : 0}% від собів.)</div></div>
       <div class="card kpi"><div class="v">${money(r.expenses)}</div><div class="l">Витрати</div></div>
       <div class="card kpi"><div class="v" style="color:${net < 0 ? 'var(--err)' : 'inherit'}">${money(net)}</div><div class="l">Чистий результат</div></div>
-      <div class="card kpi"><div class="v">${money(r.discounts)}</div><div class="l">Знижки + бонуси</div></div></div>
+      <div class="card kpi"><div class="v">${money(r.discounts)}</div><div class="l">Знижки і бонуси клієнтам</div></div></div>
+      <p class="small muted">Чистий результат = валовий прибуток − списання − витрати${+r.fees ? ` − комісія банку ${money(r.fees)}` : ''}.${+r.payouts ? ` Не враховано як витрати: ${money(r.payouts)} (видача власникам та інші позначені категорії).` : ''}${+r.no_cost ? ` У ${r.no_cost} продажів немає собівартості (перенесені без позицій) — прибуток по них завищений.` : ''}</p>
       <div class="grid g2" style="margin-top:12px">
         <div class="card"><h3>Виручка по днях</h3>${bars(r.by_day, 'd', 'revenue', money, dd)}</div>
         <div class="card"><h3>Топ товарів</h3><div class="tw"><table><tr><th>Товар</th><th class="num">К-сть</th><th class="num">Виручка</th><th class="num">Прибуток</th></tr>${r.top_products.map(p => `<tr><td>${esc(p.name)}</td><td class="num">${qtyf(p.qty)}</td><td class="num">${money(p.revenue)}</td><td class="num">${money(p.profit)}</td></tr>`).join('')}</table></div></div>
-        <div class="card"><h3>Магазини</h3>${bars(r.by_shop, 'name', 'revenue')}</div>
-        <div class="card"><h3>Канали продажів</h3>${bars(r.by_channel, 'channel', 'revenue', money, c => CHANNEL[c] || c)}</div>
+        <div class="card"><h3>Бренди</h3>${bars(r.by_brand || [], 'brand', 'revenue')}</div>
+        <div class="card"><h3>Канали продажів</h3>${bars(r.by_channel, 'channel', 'revenue', money, chanLabel)}</div>
+        ${S.shops.length > 1 ? `<div class="card"><h3>Магазини</h3>${bars(r.by_shop, 'name', 'revenue')}</div>` : ''}
+        <div class="card"><h3>Позначки замовлень</h3>${bars((r.by_label || []).slice(0, 12), 'label', 'revenue')}</div>
         <div class="card"><h3>Способи оплати</h3>${bars(r.by_method, 'payment_method', 'revenue', money, c => PAY[c] || c)}</div>
         <div class="card"><h3>Продавці</h3>${bars(r.by_seller, 'seller', 'revenue')}</div>
         <div class="card"><h3>Причини списань</h3>${bars(r.writeoff_reasons, 'reason', 'cost')}</div>
         <div class="card"><h3>Витрати за категоріями</h3>${bars(r.expense_cats, 'cat', 'amount')}</div>
       </div>
-      <div class="row" style="margin-top:12px"><button onclick="PAGES.analytics.copyTg()">📋 Звіт для Telegram</button><button onclick="PAGES.analytics.csv()">⬇ CSV по днях</button></div>`;
+      <div class="row" style="margin-top:14px"><button onclick="PAGES.analytics.copyTg()">${ic('copy', 'sm')} Звіт для Telegram</button><button onclick="PAGES.analytics.csv()">${ic('download', 'sm')} CSV по днях</button></div>`;
   },
   copyTg() {
     const r = this._r; const gross = r.revenue - r.cost;
@@ -124,7 +135,7 @@ PAGES.analytics = {
       <p class="small muted">«Витрата» = продажі + квіти, що пішли в букети. Якщо списання &gt; 30% — краще не збільшувати закупівлю, навіть якщо закінчується.</p></div>
       <div class="card tw" style="margin-top:10px"><table><tr><th>Товар</th><th class="num">Залишок</th><th class="num">Витрата</th><th class="num">Списано</th><th class="num">% списань</th><th class="num">На день</th><th class="num">Вистачить днів</th><th class="num">Докупити</th></tr>
       ${rows.map(r => `<tr><td>${esc(r.name)}</td><td class="num">${qtyf(r.stock)}</td><td class="num">${qtyf(r.used)}</td><td class="num">${qtyf(r.written_off)}</td><td class="num">${+r.writeoff_pct > 30 ? `<span class="tag e">${r.writeoff_pct}%</span>` : r.writeoff_pct + '%'}</td><td class="num">${qtyf(r.per_day)}</td><td class="num">${r.days_left ?? '—'}</td><td class="num"><b>${+r.suggest ? '+' + qtyf(r.suggest) : ''}</b></td></tr>`).join('')}</table></div>
-      <div class="row" style="margin-top:10px"><button onclick="PAGES.analytics.copyOrder()">📋 Список закупівлі для постачальника</button></div>`;
+      <div class="row" style="margin-top:12px"><button onclick="PAGES.analytics.copyOrder()">${ic('copy', 'sm')} Список закупівлі для постачальника</button></div>`;
   },
   copyOrder() { copy('Замовлення:\n' + this._rs.filter(r => +r.suggest > 0 && +r.writeoff_pct <= 30).map(r => `${r.name} — ${qtyf(r.suggest)}`).join('\n')); },
 };
@@ -137,7 +148,10 @@ PAGES.import = {
     stock: { t: 'Залишки (в поточний магазин)', f: { name: ['назва', 'название', 'наименование', 'товар', 'name'], sku: ['артикул', 'код', 'sku'], qty: ['залишок', 'остаток', 'кількість', 'количество', 'qty'], cost_price: ['собівартість', 'себестоимость', 'закуп', 'cost'], sale_price: ['ціна', 'цена', 'price'] } },
   },
   async render(el) {
-    el.innerHTML = `<h1>Імпорт даних</h1><div class="card"><p>Зробіть вивантаження з Flora24 (Excel або CSV) — товари, клієнти, залишки — і завантажте сюди. Колонки підберуться автоматично, перевірте відповідність.</p>
+    const fl = S.settings.flora_sync;
+    el.innerHTML = `<div class="page-head"><h1>Імпорт даних</h1></div>
+      <div class="note ${fl?.ok === false ? 'bad' : 'ok'}" style="margin-bottom:12px">Товари, ціни, залишки, клієнти, продажі, замовлення, витрати, списання і приходи підтягуються з Flora24 автоматично щогодини${fl ? ` — востаннє ${ago(fl.at)} тому` : ''}. <a href="#/status">Стан синхронізації</a></div>
+      <div class="card"><h3>Завантажити файл вручну</h3><p>Excel або CSV з товарами, клієнтами чи залишками. Колонки підберуться автоматично, перевірте відповідність.</p>
       <div class="form"><label class="f">Що імпортуємо<select id="it">${Object.entries(this.TYPES).map(([k, v]) => `<option value="${k}">${v.t}</option>`).join('')}</select></label>
       <label class="f">Файл (.xlsx, .xls, .csv)<input type="file" id="if" accept=".csv,.xlsx,.xls,.txt"></label></div><div id="im" style="margin-top:12px"></div></div>`;
     $('#if').onchange = e => this.read(e.target.files[0]);

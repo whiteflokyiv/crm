@@ -1,4 +1,5 @@
 // Приймає повідомлення з Telegram, Viber, Instagram і Facebook та записує їх у переписки CRM.
+// Фото з Telegram-групи (канал із призначенням «photos») складає в папки розділу «Фото».
 // Публічна функція: у Supabase вимкніть «Verify JWT» для неї.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
@@ -14,7 +15,7 @@ async function hmacHex(key: string, data: string) {
 async function triage(convId: string) {
   const key = Deno.env.get('ANTHROPIC_API_KEY');
   if (!key) return;
-  const { data: msgs } = await sb.from('messages').select('direction,text,created_at').eq('conversation_id', convId).order('created_at', { ascending: false }).limit(8);
+  const { data: msgs } = await sb.from('messages').select('direction,text,created_at').eq('conversation_id', convId).neq('direction', 'note').order('created_at', { ascending: false }).limit(8);
   if (!msgs?.length) return;
   const dialog = msgs.reverse().map((m) => `${m.direction === 'in' ? 'Клієнт' : 'Магазин'}: ${m.text ?? '[вкладення]'}`).join('\n');
   const now = new Date().toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv' });
@@ -22,8 +23,8 @@ async function triage(convId: string) {
     method: 'POST',
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
     body: JSON.stringify({
-      model: Deno.env.get('ANTHROPIC_MODEL') ?? 'claude-sonnet-5-5', max_tokens: 200,
-      system: 'Ти сортуєш вхідні повідомлення квіткового магазину. Відповідай ЛИШЕ JSON: {"urgent":true|false,"reason":"до 8 слів","summary":"до 15 слів"}. Терміново: доставка сьогодні/за кілька годин, скарга, проблема з оплатою чи замовленням, клієнт чекає і нервує, готовий оплатити зараз. Не терміново: подяка, загальне питання, спам.',
+      model: Deno.env.get('ANTHROPIC_TRIAGE_MODEL') ?? 'claude-haiku-5-5', max_tokens: 200,
+      system: 'Ти сортуєш вхідні повідомлення квіткового магазину. Відповідай ЛИШЕ JSON: {"needs_reply":true|false,"urgent":true|false,"reason":"до 8 слів","summary":"до 15 слів"}. needs_reply=false, якщо останнє повідомлення клієнта не потребує відповіді: подяка, «ок», «добре», смайлик, реакція, підтвердження отримання, спам чи реклама. Терміново: доставка сьогодні/за кілька годин, скарга, проблема з оплатою чи замовленням, клієнт чекає і нервує, готовий оплатити зараз.',
       messages: [{ role: 'user', content: `Зараз ${now}.\n\n${dialog}` }],
     }),
   });
@@ -31,8 +32,59 @@ async function triage(convId: string) {
   const j = await r.json();
   try {
     const out = JSON.parse((j.content?.[0]?.text ?? '').replace(/^[^{]*/, '').replace(/[^}]*$/, ''));
-    await sb.from('conversations').update({ urgent: !!out.urgent, urgent_reason: out.reason ?? null, ai_summary: out.summary ?? null }).eq('id', convId);
+    const needs = out.needs_reply !== false;
+    await sb.from('conversations').update({ urgent: needs && !!out.urgent, needs_reply: needs, urgent_reason: out.reason ?? null, ai_summary: out.summary ?? null }).eq('id', convId).eq('last_direction', 'in');
   } catch { /* ignore */ }
+}
+
+// ---- файли Telegram → сховище CRM ----
+async function tgToStorage(token: string, fileId: string, path: string): Promise<{ url: string; path: string; bytes: number } | null> {
+  try {
+    const info = await (await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`)).json();
+    if (!info.ok || !info.result?.file_path) return null;
+    const r = await fetch(`https://api.telegram.org/file/bot${token}/${info.result.file_path}`);
+    if (!r.ok) return null;
+    const buf = new Uint8Array(await r.arrayBuffer());
+    const ext = (info.result.file_path.split('.').pop() || 'jpg').toLowerCase();
+    const full = `${path}.${/^(jpe?g|png|webp|gif)$/.test(ext) ? ext : 'jpg'}`;
+    const up = await sb.storage.from('photos').upload(full, buf, { contentType: ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/jpeg', upsert: true });
+    if (up.error) return null;
+    return { url: sb.storage.from('photos').getPublicUrl(full).data.publicUrl, path: full, bytes: buf.length };
+  } catch { return null; }
+}
+
+// фото з групи → папка «Фото» (одна на групу або на тему групи)
+async function groupPhoto(channel: any, token: string, m: any) {
+  const sizes: any[] = m.photo ?? [];
+  const doc = m.document && /^image\//.test(m.document.mime_type ?? '') ? m.document : null;
+  if (!sizes.length && !doc) return;
+  const big = sizes.length ? sizes[sizes.length - 1] : doc;
+  const small = sizes.length ? (sizes.find((s: any) => Math.max(s.width, s.height) >= 300) ?? sizes[0]) : (doc.thumbnail ?? doc.thumb ?? null);
+  const ref = `tg:${big.file_unique_id}`;
+  const { data: dup } = await sb.from('photos').select('id').eq('external_ref', ref).maybeSingle();
+  if (dup) return;
+  const topic = m.is_topic_message && m.message_thread_id ? String(m.message_thread_id) : null;
+  const fref = `tg:${m.chat.id}${topic ? ':' + topic : ''}`;
+  let { data: folder } = await sb.from('photo_folders').select('id,cover_url').eq('external_ref', fref).maybeSingle();
+  if (!folder) {
+    const topicName = m.reply_to_message?.forum_topic_created?.name;
+    const name = [m.chat.title || channel.name, topic ? (topicName || `тема ${topic}`) : null].filter(Boolean).join(' / ');
+    const ins = await sb.from('photo_folders').upsert({ name, source: 'telegram', external_ref: fref }, { onConflict: 'external_ref' }).select('id,cover_url').single();
+    folder = ins.data;
+  }
+  if (!folder) return;
+  const base = `gallery/${folder.id}/tg-${big.file_unique_id}`;
+  const full = await tgToStorage(token, big.file_id, base);
+  if (!full) return;
+  const th = small && small.file_id !== big.file_id ? await tgToStorage(token, small.file_id, base + '-t') : null;
+  const by = [m.from?.first_name, m.from?.last_name].filter(Boolean).join(' ');
+  await sb.from('photos').insert({
+    folder_id: folder.id, url: full.url, thumb_url: th?.url ?? full.url, path: full.path, thumb_path: th?.path ?? null,
+    caption: (m.caption ?? '').slice(0, 500) || null, w: big.width ?? null, h: big.height ?? null, bytes: full.bytes,
+    source: 'telegram', external_ref: ref, taken_at: new Date((m.date ?? Date.now() / 1000) * 1000).toISOString(),
+  });
+  if (!folder.cover_url) await sb.from('photo_folders').update({ cover_url: th?.url ?? full.url }).eq('id', folder.id);
+  void by;
 }
 
 async function store(channel: any, token: string | null, p: { uid: string; name?: string; username?: string; text?: string; attachments?: unknown[]; extId?: string; dir?: 'in' | 'out' }) {
@@ -87,12 +139,21 @@ Deno.serve(async (req) => {
 
       if (channel.kind === 'telegram') {
         if (req.headers.get('x-telegram-bot-api-secret-token') !== sec.webhook_secret) return new Response('forbidden', { status: 403 });
-        const m = body.message ?? body.business_message;
-        if (m && m.chat?.type === 'private') {
-          const att = m.photo ? [{ type: 'photo', file_id: m.photo.at(-1).file_id }] : m.document ? [{ type: 'file', file_id: m.document.file_id, name: m.document.file_name }] : m.voice ? [{ type: 'voice', file_id: m.voice.file_id }] : [];
+        const m = body.message ?? body.business_message ?? body.channel_post;
+        if (m && ['group', 'supergroup', 'channel'].includes(m.chat?.type)) {
+          if (channel.purpose === 'photos') await groupPhoto(channel, sec.token, m);
+        } else if (m && m.chat?.type === 'private' && channel.purpose !== 'photos') {
+          let att: any[] = [];
+          if (m.photo) {
+            const big = m.photo.at(-1);
+            const saved = await tgToStorage(sec.token, big.file_id, `inbox/${channel.id}/${big.file_unique_id}`);
+            att = [saved ? { type: 'image', url: saved.url } : { type: 'photo', file_id: big.file_id }];
+          } else if (m.document) att = [{ type: 'file', file_id: m.document.file_id, name: m.document.file_name }];
+          else if (m.voice) att = [{ type: 'voice', file_id: m.voice.file_id }];
+          const label = m.photo ? '[фото]' : m.document ? `[файл${m.document.file_name ? ': ' + m.document.file_name : ''}]` : m.voice ? '[голосове повідомлення]' : m.contact ? `Контакт: ${m.contact.phone_number}` : '[повідомлення]';
           await store(channel, sec.token, {
             uid: String(m.chat.id), name: [m.from?.first_name, m.from?.last_name].filter(Boolean).join(' '), username: m.from?.username,
-            text: m.text ?? m.caption ?? (att.length ? `[${att[0].type}]` : (m.contact ? `Контакт: ${m.contact.phone_number}` : '[повідомлення]')), attachments: att, extId: String(m.message_id),
+            text: m.text ?? m.caption ?? label, attachments: att, extId: String(m.message_id),
           });
         }
       }
@@ -104,7 +165,7 @@ Deno.serve(async (req) => {
           const m = body.message ?? {};
           await store(channel, sec.token, {
             uid: body.sender.id, name: body.sender.name, text: m.text ?? (m.type === 'picture' ? '[фото]' : `[${m.type}]`),
-            attachments: m.media ? [{ type: m.type, url: m.media }] : [], extId: String(body.message_token),
+            attachments: m.media ? [{ type: m.type === 'picture' ? 'image' : m.type, url: m.media }] : [], extId: String(body.message_token),
           });
         }
       }

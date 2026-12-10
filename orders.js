@@ -3,14 +3,14 @@
 PAGES.orders = {
   view: 'list', date: localDate(), status: 'active', all: false,
   async render(el, id) {
-    el.innerHTML = `<div class="row"><h1 class="sp">Замовлення</h1><button class="p" onclick="PAGES.orders.edit()">+ Замовлення</button></div>
+    el.innerHTML = `<div class="page-head"><h1>Замовлення</h1><button class="p" onclick="PAGES.orders.edit()">${ic('plus', 'sm')} Замовлення</button></div>
       <div class="row" style="margin-bottom:10px">
         <div class="chips"><button class="${this.view === 'list' ? 'on' : ''}" onclick="PAGES.orders.view='list';route()">Список</button><button class="${this.view === 'cal' ? 'on' : ''}" onclick="PAGES.orders.view='cal';route()">Календар</button></div>
-        <button class="s" onclick="PAGES.orders.shift(-${this.view === 'cal' ? 7 : 1})">‹</button><input type="date" value="${this.date}" onchange="PAGES.orders.date=this.value;route()"><button class="s" onclick="PAGES.orders.shift(${this.view === 'cal' ? 7 : 1})">›</button>
-        <button class="s" onclick="PAGES.orders.date=localDate();route()">Сьогодні</button>
-        ${this.view === 'list' ? `<select onchange="PAGES.orders.status=this.value;route()">${optKV({ active: 'Активні', all: 'Усі', ...OSTATUS }, this.status)}</select>
+        <button class="i" aria-label="Раніше" onclick="PAGES.orders.shift(-${this.view === 'cal' ? 7 : 1})">${ic('chevron-left')}</button><input type="date" aria-label="Дата" value="${this.date}" onchange="PAGES.orders.date=this.value||localDate();route()"><button class="i" aria-label="Пізніше" onclick="PAGES.orders.shift(${this.view === 'cal' ? 7 : 1})">${ic('chevron-right')}</button>
+        <button onclick="PAGES.orders.date=localDate();route()">Сьогодні</button>
+        ${this.view === 'list' ? `<select aria-label="Статус" onchange="PAGES.orders.status=this.value;route()">${optKV({ active: 'Активні', all: 'Усі', ...OSTATUS }, this.status)}</select>
         <label class="small"><input type="checkbox" ${this.all ? 'checked' : ''} onchange="PAGES.orders.all=this.checked;route()"> усі дати</label>` : ''}
-        <label class="small"><input type="checkbox" id="osh" ${this.allShops ? 'checked' : ''} onchange="PAGES.orders.allShops=this.checked;route()"> усі магазини</label>
+        ${S.shops.length > 1 ? `<label class="small"><input type="checkbox" id="osh" ${this.allShops ? 'checked' : ''} onchange="PAGES.orders.allShops=this.checked;route()"> усі магазини</label>` : ''}
       </div><div id="ol"></div>`;
     if (this.view === 'cal') await this.calendar($('#ol', el)); else await this.list($('#ol', el));
     if (id) this.open(id);
@@ -28,12 +28,12 @@ PAGES.orders = {
     if (this.status === 'active') r = r.not('status', 'in', '(done,cancelled)'); else if (this.status !== 'all') r = r.eq('status', this.status);
     const rows = await q(r.order('due_date').order('due_time').limit(500));
     box.innerHTML = rows.length ? `<div class="card tw"><table><tr><th>№</th><th>Коли</th><th>Отримувач / адреса</th><th>Клієнт</th><th class="num">Сума</th><th>Оплата</th><th>Статус</th></tr>
-      ${rows.map(o => `<tr class="click" onclick="PAGES.orders.open('${o.id}')"><td>${o.number}<div class="small muted">${CHANNEL[o.channel]}</div></td>
+      ${rows.map(o => `<tr class="click" onclick="PAGES.orders.open('${o.id}')"><td><b>${o.number}</b><div class="small muted">${esc(o.brand || chanLabel(o.channel))}</div></td>
         <td>${dd(o.due_date)}<div class="small">${esc(o.due_time || '')}</div></td>
-        <td>${esc(o.recipient_name || '')}<div class="small muted">${o.delivery_type === 'pickup' ? 'Самовивіз' : esc(o.address || '')}</div></td>
+        <td>${esc(o.recipient_name || '')}<div class="small muted">${o.delivery_type === 'pickup' ? 'Самовивіз' : esc(o.address || '')}</div>${o.external_ref ? `<div class="small muted">${esc(o.external_ref)}</div>` : ''}</td>
         <td>${esc(o.clients?.name || '')}<div class="small muted">${esc(o.clients?.phone || '')}</div></td>
         <td class="num">${money(o.total)}</td><td>${+o.paid >= +o.total && +o.total > 0 ? '<span class="tag">сплачено</span>' : +o.paid > 0 ? '<span class="tag w">частково</span>' : '<span class="tag e">ні</span>'}</td>
-        <td><span class="tag ${OSTATUS_TAG[o.status]}">${OSTATUS[o.status]}</span></td></tr>`).join('')}</table></div>` : '<div class="card empty">Замовлень немає</div>';
+        <td><span class="tag ${OSTATUS_TAG[o.status]}">${OSTATUS[o.status]}</span></td></tr>`).join('')}</table></div>` : `<div class="card empty">${ic('calendar-check')}${this.all ? 'Замовлень немає' : 'На ' + dd(this.date) + ' замовлень немає'}</div>`;
   },
   async calendar(box) {
     const d = new Date(this.date + 'T12:00:00'); const dow = (d.getDay() + 6) % 7; const start = addDays(this.date, -dow);
@@ -41,7 +41,7 @@ PAGES.orders = {
     const rows = await q(this.base().gte('due_date', days[0]).lte('due_date', days[6]).neq('status', 'cancelled').order('due_time'));
     const t = localDate();
     box.innerHTML = `<div class="cal">${days.map(day => { const os = rows.filter(o => o.due_date === day);
-      return `<div class="d ${day === t ? 't' : ''}" onclick="PAGES.orders.date='${day}';PAGES.orders.view='list';route()"><b>${new Date(day + 'T12:00:00').toLocaleDateString('uk-UA', { weekday: 'short', day: 'numeric', month: 'short' })}</b> <span class="muted">${os.length ? `· ${os.length} · ${money(os.reduce((a, o) => a + +o.total, 0))}` : ''}</span>
+      return `<div class="d ${day === t ? 't' : ''}" onclick="PAGES.orders.date='${day}';PAGES.orders.view='list';route()"><b>${new Date(day + 'T12:00:00').toLocaleDateString('uk-UA', { weekday: 'short', day: 'numeric', month: 'short' })}</b> <div class="muted">${os.length ? `${os.length} зам., ${money(os.reduce((a, o) => a + +o.total, 0))}` : ''}</div>
         ${os.map(o => `<div class="o" onclick="event.stopPropagation();PAGES.orders.open('${o.id}')">${esc(o.due_time || '')} ${esc(o.recipient_name || o.clients?.name || '№' + o.number)}</div>`).join('')}</div>`; }).join('')}</div>`;
   },
   async open(id) {
@@ -49,25 +49,26 @@ PAGES.orders = {
     const debt = r2(+o.total - +o.paid);
     const courier = S.profile.role === 'courier';
     const m = modal(`Замовлення №${o.number}`, `
-      <div class="row"><span class="tag ${OSTATUS_TAG[o.status]}">${OSTATUS[o.status]}</span><span class="tag g">${CHANNEL[o.channel]}</span><span class="tag g">${esc(shopName(o.shop_id))}</span></div>
+      <div class="row"><span class="tag ${OSTATUS_TAG[o.status]}">${OSTATUS[o.status]}</span><span class="tag g">${esc(chanLabel(o.channel))}</span>${o.brand ? `<span class="tag r">${esc(o.brand)}</span>` : ''}<span class="tag g">${esc(shopName(o.shop_id))}</span>${(o.labels || []).map(l => `<span class="tag g">${esc(l)}</span>`).join('')}</div>
+      ${o.external_ref ? `<div class="note" style="margin-top:10px">${esc(o.external_ref)}: замовлення ведеться у Flora24, CRM підтягує зміни звідти щогодини. Правки, зроблені тут, наступне оновлення перезапише.</div>` : ''}
       <table style="margin-top:10px">
-        <tr><td class="muted">Коли</td><td><b>${dd(o.due_date)} ${esc(o.due_time || '')}</b> · ${o.delivery_type === 'pickup' ? 'Самовивіз' : 'Доставка'}</td></tr>
+        <tr><td class="muted">Коли</td><td><b>${dd(o.due_date)} ${esc(o.due_time || '')}</b>, ${o.delivery_type === 'pickup' ? 'самовивіз' : 'доставка'}</td></tr>
         <tr><td class="muted">Клієнт</td><td>${esc(o.clients?.name || '')} <a href="tel:${esc(o.clients?.phone)}">${esc(o.clients?.phone || '')}</a></td></tr>
         <tr><td class="muted">Отримувач</td><td>${esc(o.recipient_name || '')} <a href="tel:${esc(o.recipient_phone)}">${esc(o.recipient_phone || '')}</a></td></tr>
-        ${o.address ? `<tr><td class="muted">Адреса</td><td>${esc(o.address)} <a target="_blank" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.address)}">мапа</a></td></tr>` : ''}
+        ${o.address ? `<tr><td class="muted">Адреса</td><td>${esc(o.address)} <a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.address)}">${ic('map-pin', 'sm')} мапа</a></td></tr>` : ''}
         ${o.card_text ? `<tr><td class="muted">Листівка</td><td><i>${esc(o.card_text)}</i></td></tr>` : ''}
         ${o.comment ? `<tr><td class="muted">Коментар</td><td>${esc(o.comment)}</td></tr>` : ''}
         <tr><td class="muted">Склад</td><td>${o.order_items.map(i => `${esc(i.name)} × ${qtyf(i.qty)} — ${money(i.qty * i.price)}`).join('<br>')}${+o.delivery_fee ? `<br>Доставка — ${money(o.delivery_fee)}` : ''}${+o.discount ? `<br>Знижка −${money(o.discount)}` : ''}</td></tr>
-        <tr><td class="muted">Разом</td><td><b>${money(o.total)}</b> · сплачено ${money(o.paid)}${debt > 0 ? ` · <span style="color:var(--err)">борг ${money(debt)}</span>` : ''}</td></tr>
+        <tr><td class="muted">Разом</td><td><b>${money(o.total)}</b>, сплачено ${money(o.paid)}${debt > 0 ? `, <span style="color:var(--err)">борг ${money(debt)}</span>` : ''}</td></tr>
         ${o.courier_id ? `<tr><td class="muted">Кур'єр</td><td>${esc(staffName(o.courier_id))}</td></tr>` : ''}
       </table>
-      ${o.photo_url ? `<img src="${esc(o.photo_url)}" style="max-width:100%;border-radius:10px;margin-top:8px">` : ''}
+      ${o.photo_url ? `<img src="${esc(o.photo_url)}" alt="Фотозвіт" style="max-width:100%;border-radius:12px;margin-top:10px">` : ''}
       <h3>Статус</h3><div class="chips">${Object.entries(OSTATUS).map(([k, v]) => `<button class="${o.status === k ? 'on' : ''}" data-st="${k}">${v}</button>`).join('')}</div>
       <div class="row" style="margin-top:14px">
-        ${courier ? '' : `<button onclick="PAGES.orders.edit('${o.id}')">✎ Редагувати</button>
-        ${debt > 0 ? `<a class="btn p" href="#/pos/${o.id}">🧾 Провести оплату (${money(debt)})</a><button onclick="showIbanModal('${o.legal_entity_id || ''}',${debt},'Оплата за квіткову продукцію, замовлення №${o.number}')">🔗 IBAN</button>` : ''}`}
-        <label class="btn">📷 Фотозвіт<input type="file" accept="image/*" capture="environment" hidden id="oph"></label>
-        <button onclick="PAGES.orders.copyCourier('${o.id}')">📋 Для кур'єра</button>
+        ${courier ? '' : `<button onclick="PAGES.orders.edit('${o.id}')">${ic('pencil', 'sm')} Редагувати</button>
+        ${debt > 0 ? `<a class="btn p" href="#/pos/${o.id}">${ic('receipt-text', 'sm')} Провести оплату (${money(debt)})</a><button onclick="showIbanModal('${o.legal_entity_id || ''}',${debt},'Оплата за квіткову продукцію, замовлення №${o.number}')">${ic('link', 'sm')} Оплата за посиланням</button>` : ''}`}
+        <label class="btn">${ic('camera', 'sm')} Фотозвіт<input type="file" accept="image/*" capture="environment" hidden id="oph"></label>
+        <button onclick="PAGES.orders.copyCourier('${o.id}')">${ic('clipboard-list', 'sm')} Для кур'єра</button>
       </div>`, { wide: true });
     m.o = o;
     $$('[data-st]', m.el).forEach(b => b.onclick = async () => {
@@ -84,8 +85,9 @@ PAGES.orders = {
     const o = this._last; if (!o || o.id !== id) return;
     copy(`Замовлення №${o.number}\n${dd(o.due_date)} ${o.due_time || ''}\n${o.delivery_type === 'pickup' ? 'САМОВИВІЗ' : 'Адреса: ' + (o.address || '')}\nОтримувач: ${o.recipient_name || ''} ${o.recipient_phone || ''}\n${o.card_text ? 'Листівка: ' + o.card_text + '\n' : ''}${o.comment ? 'Коментар: ' + o.comment + '\n' : ''}${+o.total > +o.paid ? 'Взяти оплату: ' + r2(o.total - o.paid) + ' грн' : 'Оплачено'}`);
   },
-  async edit(id) {
-    let o = { shop_id: S.shop, channel: 'instagram', status: 'new', delivery_type: 'delivery', due_date: this.date, order_items: [], delivery_fee: S.settings.store?.delivery_fee || 0, discount: 0 };
+  // pre — початкові дані для нового замовлення (напр. з переписки): { channel, name, phone, instagram }
+  async edit(id, pre) {
+    let o = { shop_id: S.shop, channel: pre?.channel || 'instagram', status: 'new', delivery_type: 'delivery', due_date: this.date, order_items: [], delivery_fee: S.settings.store?.delivery_fee || 0, discount: 0 };
     if (id) o = await q(sb.from('orders').select('*, order_items(*), clients(*)').eq('id', id).single());
     const items = o.order_items.map(i => ({ product_id: i.product_id, bouquet_id: i.bouquet_id, name: i.name, qty: +i.qty, price: +i.price }));
     const bq = await q(sb.from('bouquets').select('id,name,price,number,status').eq('shop_id', o.shop_id).in('status', ['showcase', 'reserved']));
@@ -94,11 +96,11 @@ PAGES.orders = {
       <div class="form">
         <label class="f">Магазин<select name="shop_id">${opt(S.shops, o.shop_id)}</select></label>
         <label class="f">ФОП<select name="legal_entity_id">${opt(S.entities, o.legal_entity_id, 'name', '—')}</select></label>
-        <label class="f">Канал<select name="channel">${optKV(CHANNEL, o.channel)}</select></label>
+        <label class="f">Канал<select name="channel">${optKV(CHANNEL, CHANNEL[o.channel] ? o.channel : 'other')}</select></label>
         <label class="f">Статус<select name="status">${optKV(OSTATUS, o.status)}</select></label>
       </div>
       <h3>Клієнт (замовник)</h3>
-      <div class="form"><label class="f">Телефон<input id="ocp" value="${esc(client?.phone || '')}" placeholder="+380…"></label><label class="f">Ім'я<input id="ocn" value="${esc(client?.name || '')}"></label><label class="f">Instagram<input id="oci" value="${esc(client?.instagram || '')}"></label></div>
+      <div class="form"><label class="f">Телефон<input id="ocp" value="${esc(client?.phone || pre?.phone || '')}" placeholder="+380…" inputmode="tel"></label><label class="f">Ім'я<input id="ocn" value="${esc(client?.name || pre?.name || '')}"></label><label class="f">Instagram<input id="oci" value="${esc(client?.instagram || pre?.instagram || '')}"></label></div>
       <div class="small muted" id="och"></div>
       <h3>Доставка</h3>
       <div class="form">
@@ -116,12 +118,12 @@ PAGES.orders = {
       <h3>Склад замовлення</h3>
       <div class="row"><input id="oip" class="sp" list="oidl" placeholder="Товар…"><datalist id="oidl">${S.products.filter(p => p.is_active).map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>
         <select id="oib"><option value="">Букет з вітрини…</option>${bq.map(b => `<option value="${b.id}">№${b.number} ${esc(b.name)} — ${money(b.price)}${b.status === 'reserved' ? ' (резерв)' : ''}</option>`).join('')}</select>
-        <button class="s" id="oif">+ Довільна</button></div>
+        <button id="oif">${ic('plus', 'sm')} Довільна</button></div>
       <div id="oil"></div>
       <div class="form" style="margin-top:8px"><label class="f">Доставка, ₴<input id="odf" type="number" value="${o.delivery_fee}"></label><label class="f">Знижка, ₴<input id="odc" type="number" value="${o.discount}"></label><div class="f"><span>Разом</span><b class="total" id="ot"></b></div></div>
-      <div class="row" style="margin-top:12px"><button class="p" id="osv">Зберегти</button>${id ? '<span class="sp"></span><button class="d" id="odl">Видалити</button>' : ''}</div>`, { wide: true });
+      <div class="row" style="margin-top:14px"><button class="p" id="osv">Зберегти замовлення</button>${id ? `<span class="sp"></span><button class="d" id="odl">${ic('trash-2', 'sm')} Видалити</button>` : ''}</div>`, { wide: true });
     const render = () => {
-      $('#oil', m.el).innerHTML = `<table class="lines">${items.map((it, i) => `<tr><td>${it.bouquet_id ? '💐 ' : ''}<input class="wide" value="${esc(it.name)}" data-k="name" data-i="${i}"></td><td><input type="number" step="any" value="${it.qty}" data-k="qty" data-i="${i}" ${it.bouquet_id ? 'disabled' : ''}></td><td><input type="number" step="0.01" value="${it.price}" data-k="price" data-i="${i}"></td><td><button class="s d" data-d="${i}">✕</button></td></tr>`).join('')}</table>`;
+      $('#oil', m.el).innerHTML = `<table class="lines">${items.map((it, i) => `<tr><td><input class="wide" value="${esc(it.name)}" data-k="name" data-i="${i}" aria-label="Назва"></td><td><input type="number" step="any" value="${it.qty}" data-k="qty" data-i="${i}" ${it.bouquet_id ? 'disabled' : ''}></td><td><input type="number" step="0.01" value="${it.price}" data-k="price" data-i="${i}"></td><td><button class="s i d" data-d="${i}" aria-label="Прибрати">${ic('x', 'sm')}</button></td></tr>`).join('')}</table>`;
       $$('#oil input', m.el).forEach(inp => inp.oninput = () => { items[inp.dataset.i][inp.dataset.k] = inp.dataset.k === 'name' ? inp.value : num(inp.value); total(); });
       $$('#oil [data-d]', m.el).forEach(b => b.onclick = () => { items.splice(+b.dataset.d, 1); render(); });
       total();
@@ -134,10 +136,11 @@ PAGES.orders = {
     $('#ocp', m.el).onchange = async e => {
       const ph = PAGES.clients.normPhone(e.target.value); if (ph.length < 10) return;
       const c = await q(sb.from('clients').select('*').eq('phone', ph).maybeSingle());
-      if (c) { client = c; $('#ocn', m.el).value = c.name || ''; $('#oci', m.el).value = c.instagram || ''; $('#och', m.el).textContent = `Постійний клієнт · бонуси ${money(c.bonus_balance)}${+c.discount_pct ? ' · знижка ' + c.discount_pct + '%' : ''}`; }
+      if (c) { client = c; $('#ocn', m.el).value = c.name || ''; $('#oci', m.el).value = c.instagram || ''; $('#och', m.el).textContent = `Постійний клієнт, бонуси ${money(c.bonus_balance)}${+c.discount_pct ? ', знижка ' + c.discount_pct + '%' : ''}`; }
       else { client = null; $('#och', m.el).textContent = 'Новий клієнт — буде створений'; }
     };
     render();
+    if (pre?.phone) $('#ocp', m.el).dispatchEvent(new Event('change'));
     $('#osv', m.el).onclick = async e => {
       e.target.disabled = true;
       try {
@@ -164,10 +167,10 @@ PAGES.orders = {
         if (nowB.length) await q(sb.from('bouquets').update({ status: 'reserved' }).in('id', nowB).eq('status', 'showcase'));
         if (freed.length) await q(sb.from('bouquets').update({ status: 'showcase' }).in('id', freed).eq('status', 'reserved'));
         m.close(); toast('Замовлення збережено'); route();
-      } catch { e.target.disabled = false; }
+      } catch (err) { e.target.disabled = false; if (!err?.code) { toast(err.message || 'Не вдалося зберегти', 'err'); App.logError('Замовлення: ' + err.message, err.stack); } }
     };
     if (id) $('#odl', m.el).onclick = async () => {
-      if (!(await confirmBox('Видалити замовлення?'))) return;
+      if (!(await confirmBox('Видалити замовлення?', { ok: 'Видалити', danger: true }))) return;
       const bs = o.order_items.filter(i => i.bouquet_id).map(i => i.bouquet_id);
       if (bs.length) await q(sb.from('bouquets').update({ status: 'showcase' }).in('id', bs).eq('status', 'reserved'));
       await q(sb.from('orders').delete().eq('id', id)); m.close(); route();

@@ -11,7 +11,13 @@
   const ANON = 'sb_publishable_WeUH7vq8Q_jXNXbOWyVbbA_MsH5Eydp';
   const S = window.__floraSync = window.__floraSync && window.__floraSync.status === 'running'
     ? window.__floraSync : { status: 'idle', step: '', log: [], errors: [], result: null };
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  // Таймери сторінки у фоновій вкладці сповільнюються до 1 разу на секунду, тому паузи рахує окремий потік (Worker)
+  const mkSleep = () => { try {
+    const w = new Worker(URL.createObjectURL(new Blob(['onmessage=e=>setTimeout(()=>postMessage(e.data[0]),e.data[1])'], { type: 'text/javascript' })));
+    const cb = new Map(); let id = 0; w.onmessage = e => { const f = cb.get(e.data); cb.delete(e.data); if (f) f(); };
+    return ms => new Promise(r => { cb.set(++id, r); w.postMessage([id, ms]); });
+  } catch (e) { return ms => new Promise(r => setTimeout(r, ms)); } };
+  const sleep = window.__fsSleep = window.__fsSleep || mkSleep();
   const log = m => { S.step = m; S.log.push(new Date().toTimeString().slice(0, 8) + ' ' + m); if (S.log.length > 200) S.log.shift(); };
   const fail = (where, e) => { S.errors.push(where + ': ' + (e && e.message || e)); log('! ' + where + ': ' + (e && e.message || e)); };
 

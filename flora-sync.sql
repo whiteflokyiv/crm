@@ -298,7 +298,8 @@ begin
         end if;
         if v_refunded then
           insert into payments (shop_id, legal_entity_id, sale_id, amount, method, note, created_at)
-          values (v_shop, v_sale_ent, v_sale, -v_total, v_pm, 'Flora24 · повернення', coalesce((r.tx->>'refund_at')::timestamptz, v_now));
+          select shop_id, legal_entity_id, sale_id, -amount, method, 'Flora24 · повернення', coalesce((r.tx->>'refund_at')::timestamptz, v_now)
+          from payments where sale_id = v_sale and note = 'Flora24';
         end if;
         if jsonb_typeof(d->'items') = 'array' and jsonb_array_length(d->'items') > 0 then
           delete from sale_items where sale_id = v_sale;
@@ -317,7 +318,7 @@ begin
         update sales set status = 'refunded' where id = v_sale and status <> 'refunded';
         if not exists (select 1 from payments where sale_id = v_sale and amount < 0) then
           insert into payments (shop_id, legal_entity_id, sale_id, amount, method, note, created_at)
-          select shop_id, legal_entity_id, id, -total, payment_method, 'Flora24 · повернення', v_now from sales where id = v_sale;
+          select shop_id, legal_entity_id, sale_id, -amount, method, 'Flora24 · повернення', v_now from payments where sale_id = v_sale and amount > 0;
         end if;
       end if;
 

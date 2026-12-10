@@ -62,24 +62,29 @@ Deno.serve(async (req) => {
     }
 
     if (body.action === 'triage') {
-      const { data: convs } = await admin.from('conversations').select('id,name,last_in_at,last_out_at,channels(name)').eq('last_direction', 'in').neq('status', 'done').order('last_in_at', { ascending: true }).limit(25);
+      const { data: convs } = await admin.from('conversations').select('id,name,last_in_at,last_out_at,channels(name)').eq('needs_reply', true).neq('status', 'done').order('last_in_at', { ascending: true }).limit(25);
       if (!convs?.length) return json({ items: [], summary: 'Усі клієнти отримали відповідь 👍' });
       const parts = [];
       for (const c of convs) { const d = await dialog(c.id, 6); parts.push(`ID ${c.id}\n${d.text}`); }
-      const out = await claude(ctx + '\n\nТи розбираєш вхідні, на які ще не відповіли. Поверни ЛИШЕ JSON: {"summary":"1–2 речення для адміністратора","items":[{"id":"...","urgent":true|false,"reason":"до 8 слів","next":"що зробити, до 12 слів"}]} — спочатку найтерміновіші.',
+      const out = await claude(ctx + '\n\nТи розбираєш вхідні, на які ще не відповіли. Поверни ЛИШЕ JSON: {"summary":"1–2 речення для адміністратора","items":[{"id":"...","needs_reply":true|false,"urgent":true|false,"reason":"до 8 слів","next":"що зробити, до 12 слів"}]} — спочатку найтерміновіші. needs_reply=false, якщо останнє повідомлення клієнта не потребує відповіді (подяка, «ок», смайлик, підтвердження, спам).',
         parts.join('\n\n---\n\n'), 1500);
       const res = JSON.parse(out.replace(/^[^{]*/, '').replace(/[^}]*$/, ''));
-      for (const it of res.items ?? []) await admin.from('conversations').update({ urgent: !!it.urgent, urgent_reason: it.reason ?? null, ai_summary: it.next ?? null }).eq('id', it.id);
+      for (const it of res.items ?? []) {
+        const needs = it.needs_reply !== false;
+        await admin.from('conversations').update({ urgent: needs && !!it.urgent, needs_reply: needs, urgent_reason: it.reason ?? null, ai_summary: it.next ?? null }).eq('id', it.id);
+      }
       return json(res);
     }
 
     if (body.action === 'ask') {
       let extra = '';
       if (body.conversation_id) extra = (await dialog(body.conversation_id)).text;
-      const t0 = new Date(); t0.setHours(0, 0, 0, 0);
-      const { data: sales } = await admin.from('sales').select('total').eq('status', 'completed').gte('created_at', t0.toISOString());
-      const { count: open } = await admin.from('conversations').select('id', { count: 'exact', head: true }).eq('last_direction', 'in').neq('status', 'done');
-      const { data: orders } = await admin.from('orders').select('number,due_date,due_time,status,recipient_name,address,total,paid').gte('due_date', new Date().toISOString().slice(0, 10)).not('status', 'in', '(done,cancelled)').order('due_date').limit(30);
+      // «сьогодні» — за київським часом
+      const kyivDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Kyiv' }).format(new Date());
+      const off = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Kyiv', timeZoneName: 'longOffset' }).formatToParts(new Date()).find((p) => p.type === 'timeZoneName')?.value.replace('GMT', '') || '+02:00';
+      const { data: sales } = await admin.from('sales').select('total').eq('status', 'completed').gte('created_at', `${kyivDay}T00:00:00${off}`).limit(1000);
+      const { count: open } = await admin.from('conversations').select('id', { count: 'exact', head: true }).eq('needs_reply', true).neq('status', 'done');
+      const { data: orders } = await admin.from('orders').select('number,due_date,due_time,status,recipient_name,address,total,paid').gte('due_date', kyivDay).not('status', 'in', '(done,cancelled)').order('due_date').limit(30);
       const answer = await claude(ctx + `\n\nТи помічник адміністратора (${prof.full_name}). Відповідай коротко, по суті, українською.
 Сьогодні продажів: ${sales?.length ?? 0} на ${Math.round((sales ?? []).reduce((a: number, s: any) => a + Number(s.total), 0))} грн. Без відповіді: ${open ?? 0} розмов.
 Найближчі замовлення: ${(orders ?? []).map((o: any) => `№${o.number} ${o.due_date} ${o.due_time ?? ''} ${o.recipient_name ?? ''} ${o.total} грн (сплачено ${o.paid}) ${o.status}`).join('; ') || 'немає'}`,

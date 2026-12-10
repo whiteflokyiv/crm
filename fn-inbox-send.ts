@@ -6,34 +6,46 @@ const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: 
 const URL_ = Deno.env.get('SUPABASE_URL')!;
 const admin = createClient(URL_, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 
-async function sendTo(channel: any, token: string, to: string, text: string): Promise<string | null> {
+// Повідомлення Meta: текст або фото за посиланням
+const metaMsg = (text: string, image?: string) => image ? { attachment: { type: 'image', payload: { url: image } } } : { text };
+// Instagram і Messenger дозволяють відповідати лише 24 години після останнього повідомлення клієнта
+function metaError(e: any, fallback: string): Error {
+  const m = String(e?.message ?? fallback);
+  if (e?.code === 10 || e?.error_subcode === 2534022 || e?.error_subcode === 2018278 || /outside (of )?(the )?allowed window|24[- ]hour/i.test(m)) {
+    return new Error('Минуло понад 24 години від останнього повідомлення клієнта — Instagram не дозволяє писати першим. Напишіть йому з телефона, і розмова знову відкриється тут.');
+  }
+  return new Error(m);
+}
+async function metaPost(url: string, headers: Record<string, string>, to: string, text: string, image?: string): Promise<string | null> {
+  const post = (extra: Record<string, unknown>) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ recipient: { id: to }, message: metaMsg(text, image), ...extra }) });
+  let r = await post({}); let j = await r.json();
+  if ((!r.ok || j.error) && (j.error?.code === 10 || j.error?.error_subcode === 2534022 || j.error?.error_subcode === 2018278)) {
+    // поза 24 годинами: пробуємо позначку «людина-оператор» (до 7 днів), якщо застосунку це дозволено
+    r = await post({ messaging_type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT' }); j = await r.json();
+  }
+  if (!r.ok || j.error) throw metaError(j.error, 'Meta error');
+  return j.message_id ?? null;
+}
+
+async function sendTo(channel: any, token: string, to: string, text: string, image?: string): Promise<string | null> {
   if (channel.kind === 'telegram') {
-    const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: to, text }) });
+    const r = image
+      ? await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: to, photo: image, caption: text || undefined }) })
+      : await fetch(`https://api.telegram.org/bot${token}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: to, text }) });
     const j = await r.json(); if (!j.ok) throw new Error(j.description || 'Telegram error'); return String(j.result.message_id);
   }
   if (channel.kind === 'viber') {
     const r = await fetch('https://chatapi.viber.com/pa/send_message', { method: 'POST', headers: { 'X-Viber-Auth-Token': token, 'content-type': 'application/json' },
-      body: JSON.stringify({ receiver: to, min_api_version: 1, sender: { name: (channel.brand || channel.name).slice(0, 28) }, type: 'text', text }) });
+      body: JSON.stringify({ receiver: to, min_api_version: 1, sender: { name: (channel.brand || channel.name).slice(0, 28) }, ...(image ? { type: 'picture', text: text || '', media: image } : { type: 'text', text }) }) });
     const j = await r.json(); if (j.status !== 0) throw new Error(j.status_message || 'Viber error'); return String(j.message_token);
   }
-  if (channel.kind === 'instagram') {
-    const r = await fetch('https://graph.instagram.com/v21.0/me/messages', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ recipient: { id: to }, message: { text } }) });
-    const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || 'Instagram error'); return j.message_id ?? null;
-  }
-  if (channel.kind === 'facebook') {
-    const r = await fetch(`https://graph.facebook.com/v21.0/me/messages?access_token=${token}`, { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ recipient: { id: to }, messaging_type: 'RESPONSE', message: { text } }) });
-    const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || 'Facebook error'); return j.message_id ?? null;
-  }
+  if (channel.kind === 'instagram') return metaPost('https://graph.instagram.com/v21.0/me/messages', { Authorization: `Bearer ${token}` }, to, text, image);
+  if (channel.kind === 'facebook') return metaPost(`https://graph.facebook.com/v21.0/me/messages?access_token=${token}`, {}, to, text, image);
   throw new Error('Невідомий канал');
 }
 
-async function sendViaPage(pageId: string, pageToken: string, to: string, text: string): Promise<string | null> {
-  const r = await fetch(`https://graph.facebook.com/v21.0/${pageId}/messages?access_token=${pageToken}`, { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ recipient: { id: to }, message: { text } }) });
-  const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error?.message || 'Meta error'); return j.message_id ?? null;
-}
+const sendViaPage = (pageId: string, pageToken: string, to: string, text: string, image?: string) =>
+  metaPost(`https://graph.facebook.com/v21.0/${pageId}/messages?access_token=${pageToken}`, {}, to, text, image);
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
@@ -46,24 +58,27 @@ Deno.serve(async (req) => {
 
     if (body.action === 'send') {
       const text = String(body.text ?? '').trim();
-      if (!text) return json({ error: 'Порожнє повідомлення' }, 400);
+      const image = typeof body.image_url === 'string' && /^https:\/\//.test(body.image_url) ? body.image_url : undefined;
+      if (!text && !image) return json({ error: 'Порожнє повідомлення' }, 400);
+      const att = image ? [{ type: 'image', url: image }] : [];
+      const shown = text || (image ? '[фото]' : '');
       const { data: conv } = await admin.from('conversations').select('*, channels(*)').eq('id', body.conversation_id).single();
       const { data: sec } = await admin.from('channel_secrets').select('token,extra').eq('channel_id', conv.channel_id).single();
       if (!sec?.token) return json({ error: 'Канал не підключений' }, 400);
       try {
         const extId = sec.extra?.mode === 'fb'
-          ? await sendViaPage(sec.extra.page_id, sec.extra.page_token, conv.external_user_id, text)
-          : await sendTo(conv.channels, sec.token, conv.external_user_id, text);
-        await admin.from('messages').insert({ conversation_id: conv.id, direction: 'out', text, external_id: extId, sent_by: me!.id });
+          ? await sendViaPage(sec.extra.page_id, sec.extra.page_token, conv.external_user_id, text, image)
+          : await sendTo(conv.channels, sec.token, conv.external_user_id, text, image);
+        await admin.from('messages').insert({ conversation_id: conv.id, direction: 'out', text: shown, attachments: att, external_id: extId, sent_by: me!.id });
         return json({ ok: true });
       } catch (e) {
-        await admin.from('messages').insert({ conversation_id: conv.id, direction: 'out', text, status: 'error', error: (e as Error).message, sent_by: me!.id });
+        await admin.from('messages').insert({ conversation_id: conv.id, direction: 'out', text: shown, attachments: att, status: 'error', error: (e as Error).message, sent_by: me!.id });
         return json({ error: (e as Error).message }, 502);
       }
     }
 
     if (body.action === 'connect') {
-      if (!['owner', 'admin'].includes(prof.role)) return json({ error: 'Лише власник може підключати канали' }, 403);
+      if (prof.role !== 'owner') return json({ error: 'Лише власник може підключати канали' }, 403);
       const { data: channel } = await admin.from('channels').select('*').eq('id', body.channel_id).single();
       const token = String(body.token ?? '').trim();
       if (token) await admin.from('channel_secrets').upsert({ channel_id: channel.id, token }, { onConflict: 'channel_id' });
@@ -84,7 +99,7 @@ Deno.serve(async (req) => {
         const me2 = await (await fetch(`https://api.telegram.org/bot${sec.token}/getMe`)).json();
         if (!me2.ok) throw new Error('Невірний токен бота');
         const sw = await (await fetch(`https://api.telegram.org/bot${sec.token}/setWebhook`, { method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ url: hook, secret_token: sec.webhook_secret, allowed_updates: ['message', 'business_message'] }) })).json();
+          body: JSON.stringify({ url: hook, secret_token: sec.webhook_secret, allowed_updates: ['message', 'business_message', 'channel_post'] }) })).json();
         if (!sw.ok) throw new Error(sw.description);
         info = { external_id: String(me2.result.id), username: '@' + me2.result.username };
       }
