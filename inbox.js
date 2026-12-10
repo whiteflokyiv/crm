@@ -1,5 +1,16 @@
 /* ===== Переписки, сповіщення, помічник Claude, оплата IBAN ===== */
 'use strict';
+/* виклик серверних функцій з нормальним текстом помилки */
+async function fn(name, body) {
+  const { data, error } = await sb.functions.invoke(name, { body });
+  if (error) {
+    let msg = error.message;
+    try { const j = await error.context.json(); msg = j.error || j.message || msg; } catch { try { msg = (await error.context.text()) || msg; } catch {} }
+    return { error: msg };
+  }
+  if (data?.error) return { error: data.error };
+  return { data };
+}
 const KIND_ICON = { instagram: '📸', telegram: '✈️', viber: '💜', facebook: '📘' };
 const IB = { conv: null, filter: 'all', channel: '', search: '', list: [], msgs: [], channels: [], side: 'assistant', sub: null, aiLog: [] };
 
@@ -187,9 +198,9 @@ PAGES.inbox = {
   async send() {
     const text = $('#ibt').value.trim(); if (!text || !IB.conv) return;
     $('#ibsend').disabled = true;
-    const { data, error } = await sb.functions.invoke('inbox-send', { body: { action: 'send', conversation_id: IB.conv.id, text } });
+    const { error } = await fn('inbox-send', { action: 'send', conversation_id: IB.conv.id, text });
     $('#ibsend').disabled = false;
-    if (error || data?.error) toast('Не надіслано: ' + (data?.error || error.message), 'err'); else $('#ibt').value = '';
+    if (error) toast('Не надіслано: ' + error, 'err'); else $('#ibt').value = '';
     this.open(IB.conv.id);
   },
   async note() {
@@ -201,9 +212,9 @@ PAGES.inbox = {
   async draft(hint) {
     if (!IB.conv) return toast('Оберіть розмову', 'err');
     const btn = event?.target; if (btn) btn.disabled = true; toast('Помічник пише чернетку…');
-    const { data, error } = await sb.functions.invoke('assistant', { body: { action: 'draft', conversation_id: IB.conv.id, hint } });
+    const { data, error } = await fn('assistant', { action: 'draft', conversation_id: IB.conv.id, hint });
     if (btn) btn.disabled = false;
-    if (error || data?.error) return toast(data?.error || error.message, 'err');
+    if (error) return toast(error, 'err');
     if ($('#ibt')) { $('#ibt').value = data.text; $('#ibt').focus(); }
   },
   async linkClient() {
@@ -256,9 +267,9 @@ PAGES.inbox = {
   },
   async triage(btn) {
     btn.disabled = true; $('#ibtri').innerHTML = '<div class="muted small">Помічник читає переписки…</div>';
-    const { data, error } = await sb.functions.invoke('assistant', { body: { action: 'triage' } });
+    const { data, error } = await fn('assistant', { action: 'triage' });
     btn.disabled = false;
-    if (error || data?.error) { $('#ibtri').innerHTML = `<div class="small" style="color:var(--err)">${esc(data?.error || error.message)}</div>`; return; }
+    if (error) { $('#ibtri').innerHTML = `<div class="small" style="color:var(--err)">${esc(error)}</div>`; return; }
     $('#ibtri').innerHTML = `<div class="small" style="margin-bottom:6px">${esc(data.summary || '')}</div>` + (data.items || []).map(it => {
       const c = IB.list.find(x => x.id === it.id);
       return `<div class="ib-item ${it.urgent ? 'urg' : ''}" onclick="PAGES.inbox.open('${it.id}')"><b>${it.urgent ? '🔥 ' : ''}${esc(c?.name || 'Клієнт')}</b><div class="small">${esc(it.reason || '')}</div><div class="small muted">→ ${esc(it.next || '')}</div></div>`;
@@ -268,8 +279,8 @@ PAGES.inbox = {
   async ask() {
     const qn = $('#aiq').value.trim(); if (!qn) return;
     IB.aiLog.push({ r: 'u', t: qn }); IB.aiLog.push({ r: 'a', t: '…' }); this.drawSide();
-    const { data, error } = await sb.functions.invoke('assistant', { body: { action: 'ask', question: qn, conversation_id: IB.conv?.id } });
-    IB.aiLog[IB.aiLog.length - 1].t = error || data?.error ? '⚠️ ' + (data?.error || error.message) : data.text;
+    const { data, error } = await fn('assistant', { action: 'ask', question: qn, conversation_id: IB.conv?.id });
+    IB.aiLog[IB.aiLog.length - 1].t = error ? '⚠️ ' + error : data.text;
     this.drawSide(); const l = $('#ailog'); if (l) l.scrollTop = l.scrollHeight;
   },
 };
@@ -312,9 +323,9 @@ PAGES.channelsConnect = async id => {
     <button class="p" style="margin-top:10px" id="chc">Підключити</button><div id="chr" style="margin-top:10px"></div>`);
   $('#chc', m.el).onclick = async e => {
     e.target.disabled = true;
-    const { data, error } = await sb.functions.invoke('inbox-send', { body: { action: 'connect', channel_id: id, token: $('#cht', m.el).value } });
+    const { data, error } = await fn('inbox-send', { action: 'connect', channel_id: id, token: $('#cht', m.el).value });
     e.target.disabled = false;
-    if (error || data?.error) { $('#chr', m.el).innerHTML = `<div style="color:var(--err)">${esc(data?.error || error.message)}</div>`; return; }
+    if (error) { $('#chr', m.el).innerHTML = `<div style="color:var(--err)">${esc(error)}</div>`; return; }
     $('#chr', m.el).innerHTML = `<div class="tag">✓ Підключено ${esc(data.username || '')}</div>` + (['instagram', 'facebook'].includes(c.kind) ? `<p class="small">Вставте в Meta → Webhooks:<br>Callback URL: <input readonly style="width:100%" value="${esc(data.meta_webhook)}"><br>Verify token: <input readonly style="width:100%" value="${esc(data.verify_token)}"></p>` : '');
   };
 };
