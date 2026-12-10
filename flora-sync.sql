@@ -508,7 +508,7 @@ begin
       end loop;
       if coalesce((p->'supplies'->>'complete')::boolean, false) and nullif(p->'supplies'->>'from', '') is not null then
         delete from receipts w
-        where w.external_ref like 'SUP-%' and w.created_at >= (p->'supplies'->>'from')::timestamptz
+        where w.external_ref like 'SPL-%' and w.created_at >= (p->'supplies'->>'from')::timestamptz
           and not exists (select 1 from jsonb_array_elements(p->'supplies'->'rows') x where x->>'id' = w.external_ref);
       end if;
     end if;

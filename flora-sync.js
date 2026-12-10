@@ -53,7 +53,8 @@
   const pmOf = t => { const parts = clean(t).split(',').map(clean).filter(x => x && x !== '—'); if (!parts.length) return 'other'; const set = [...new Set(parts.map(pmOne))]; return set.length === 1 ? set[0] : 'mixed'; };
   const accCode = a => /рит|харадж/i.test(a) ? 'k' : /саш|юдін|юдин/i.test(a) ? 'y' : null;   // рахунок Flora24 → ФОП у CRM (літера посилання)
   const accMethod = a => /готів|сейф|каса|інкас|инкас/i.test(a) ? 'cash' : accCode(a) ? 'iban' : 'cash';
-  const isPayout = c => /видача власник|інкасац|инкасац|дивіденд/i.test(c);
+  // категорії, які не є витратою для звіту про прибуток: видача власникам; «Списання товарів» уже враховано документами списання
+  const isPayout = c => /видача власник|інкасац|инкасац|дивіденд|списання товар|коригування рахунку/i.test(c);
 
   /* ---------- сторінки Flora24 ---------- */
   const mainEl = () => document.querySelector('main') || document.body;
@@ -227,6 +228,11 @@
     if (loggedOut()) { S.status = 'login'; return; }
     log('Стан CRM'); const st = await rpc('flora_state', { p_key: keyStr });
     const known = st.orders || {}, docs = st.docs || {};
+    if (!(await go('/orders', /order/i))) {
+      S.status = loggedOut() ? 'login' : 'error';
+      S.error = 'Flora24 не показує список замовлень: потрібен вхід або змінилась сторінка / мова інтерфейсу (потрібна англійська)';
+      log(S.error); return;
+    }
 
     if (want('orders')) try {
       log('Замовлення: список');
