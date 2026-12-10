@@ -179,7 +179,10 @@ tr.click{cursor:pointer} tr.click:hover>td{background:#FAF8FB}
 @keyframes rise{from{opacity:0;transform:translate(var(--tx,0),8px)}to{opacity:1;transform:translate(var(--tx,0),0)}}
 .toast{--tx:-50%}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-@media (max-width:640px){.mb{padding:0;align-items:flex-end}.m,.m.wide{border-radius:18px 18px 0 0;max-height:94vh;overflow:auto;padding:16px 14px calc(16px + env(safe-area-inset-bottom))}}
+/* на телефоні вікно виїжджає знизу і ніколи не вище за видиму частину екрана: заголовок і кнопка «Закрити» завжди на місці */
+@media (max-width:640px){.mb{padding:0;align-items:flex-end;overflow:hidden}
+  .m,.m.wide{border-radius:18px 18px 0 0;max-height:calc(100% - 8px);overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:0 14px calc(16px + env(safe-area-inset-bottom))}
+  .m .mh{position:sticky;top:0;z-index:2;background:#fff;margin:0 -14px 12px;padding:14px 14px 10px;border-bottom:1px solid var(--line-2);border-radius:18px 18px 0 0}}
 
 /* ---------- вхід ---------- */
 .auth{min-height:100vh;display:grid;grid-template-columns:minmax(0,1.05fr) minmax(340px,.95fr)}
@@ -311,7 +314,7 @@ tr.click{cursor:pointer} tr.click:hover>td{background:#FAF8FB}
 .swatches button.on{box-shadow:0 0 0 2px #fff,0 0 0 4px var(--ch)}
 /* вікно сповіщень: звук і гучність */
 .pop{position:fixed;z-index:60;width:min(320px,calc(100vw - 16px));display:grid;gap:12px;padding:14px;border-radius:var(--r);background:var(--surface);border:1px solid var(--line);box-shadow:var(--sh-up)}
-.pop{max-height:calc(100vh - 24px);overflow:auto}
+.pop{max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow:auto}
 .pop-sep{height:1px;background:var(--line)}
 .tones{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .tones button{justify-content:flex-start;min-height:32px}
