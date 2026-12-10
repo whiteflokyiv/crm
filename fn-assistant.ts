@@ -15,7 +15,7 @@ async function claude(system: string, user: string, maxTokens = 600) {
     body: JSON.stringify({ model: Deno.env.get('ANTHROPIC_MODEL') ?? 'claude-sonnet-5-5', max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }] }),
   });
   const j = await r.json();
-  if (!r.ok) throw new Error(j.error?.message ?? 'Claude API error');
+  if (!r.ok) throw new Error('Claude API: ' + (j.error?.message ?? r.status));
   return (j.content ?? []).map((c: any) => c.text ?? '').join('').trim();
 }
 
@@ -89,6 +89,7 @@ Deno.serve(async (req) => {
 
     return json({ error: 'Невідома дія' }, 400);
   } catch (e) {
+    console.error('assistant error:', (e as Error).message, (e as Error).stack);
     return json({ error: (e as Error).message }, 500);
   }
 });
