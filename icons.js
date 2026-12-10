@@ -10,3 +10,8 @@ function brandMark(size) {
   const p = [0, 60, 120, 180, 240, 300].map(a => '<ellipse cx="16" cy="8.2" rx="3.6" ry="6" transform="rotate(' + a + ' 16 16)"/>').join('');
   return '<svg class="mark" width="' + (size || 28) + '" height="' + (size || 28) + '" viewBox="0 0 32 32" aria-hidden="true"><g fill="currentColor" opacity=".92">' + p + '</g><circle cx="16" cy="16" r="3.1" fill="var(--mark-dot, #fff)"/></svg>';
 }
+// заглушка для товару без фото: наша квітка двома контурами (власний малюнок)
+function noPhoto(cls) {
+  const ring = a => [0, 60, 120, 180, 240, 300].map(d => '<ellipse cx="16" cy="9.2" rx="3.3" ry="5.6" transform="rotate(' + (d + a) + ' 16 16)"/>').join('');
+  return '<span class="nophoto' + (cls ? ' ' + cls : '') + '" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke-width="1.15" stroke-linejoin="round"><g stroke="#E9A3C1">' + ring(0) + '</g><g stroke="#B9A5DD" opacity=".85">' + ring(30) + '</g><circle cx="16" cy="16" r="1.9" fill="#E9A3C1" stroke="none"/></svg></span>';
+}

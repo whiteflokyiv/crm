@@ -35,7 +35,7 @@ PAGES.pos = {
       html += (POS.all || s ? found : inStock)
         .slice(0, 300).map(p => {
           const q = POS.stock[p.id] ?? 0, svc = p.kind === 'service';
-          return `<div class="tile ${!svc && q <= 0 ? 'low' : ''}" onclick="PAGES.pos.addProduct('${p.id}')">${p.photo_url ? `<img src="${esc(p.photo_url)}" loading="lazy" alt="">` : ''}<div class="n">${esc(p.name)}</div><div class="pr">${money(p.sale_price)}</div><div class="st">${svc ? 'послуга' : 'залишок ' + qtyf(q) + ' ' + esc(p.unit)}</div></div>`;
+          return `<div class="tile ${!svc && q <= 0 ? 'low' : ''}" onclick="PAGES.pos.addProduct('${p.id}')">${p.photo_url ? `<img src="${esc(p.photo_url)}" loading="lazy" alt="">` : svc ? '' : noPhoto('big')}<div class="n">${esc(p.name)}</div><div class="pr">${money(p.sale_price)}</div><div class="st">${svc ? 'послуга' : 'залишок ' + qtyf(q) + ' ' + esc(p.unit)}</div></div>`;
         }).join('');
     }
     $('#pt').innerHTML = html || `<div class="empty">${hidden ? 'У цій категорії зараз немає товарів на залишку' : 'Нічого не знайдено'}</div>`;

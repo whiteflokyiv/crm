@@ -94,18 +94,18 @@ begin
 
       with src as (
         select distinct on (lower(btrim(x.name))) btrim(x.name) as name, x.category, coalesce(x.cost, 0) cost, coalesce(x.price, 0) price,
-               case when x.photo ~ '^https://' then x.photo end as photo
+               case when x.photo ~ '^https://' and x.photo !~* '(//my\.flora24\.online/|logo|placeholder)' then x.photo end as photo
         from jsonb_to_recordset(p->'products'->'rows') as x(name text, category text, cost numeric, price numeric, photo text)
         where btrim(coalesce(x.name, '')) <> ''
       ), upd as (
         -- фото з Flora24 підставляється, лише якщо в CRM свого фото немає (завантажене в CRM не перезаписується)
         update products pr set cost_price = src.cost, sale_price = src.price, category_id = coalesce(c.id, pr.category_id), is_active = true, external_ref = 'Flora24',
-               photo_url = case when src.photo is not null and (pr.photo_url is null or pr.photo_url like 'https://storage.flora24.online/%') then src.photo else pr.photo_url end
+               photo_url = case when src.photo is not null and (pr.photo_url is null or pr.photo_url ~ '^https://[a-z0-9.-]*flora24\.online/') then src.photo else pr.photo_url end
         from src left join categories c on lower(c.name) = lower(src.category)
         where lower(btrim(pr.name)) = lower(src.name)
           and (pr.cost_price <> src.cost or pr.sale_price <> src.price or not pr.is_active or pr.external_ref is distinct from 'Flora24'
                or (c.id is not null and pr.category_id is distinct from c.id)
-               or (src.photo is not null and (pr.photo_url is null or (pr.photo_url like 'https://storage.flora24.online/%' and pr.photo_url <> src.photo))))
+               or (src.photo is not null and (pr.photo_url is null or (pr.photo_url ~ '^https://[a-z0-9.-]*flora24\.online/' and pr.photo_url <> src.photo))))
         returning pr.id
       ), ins as (
         insert into products (name, category_id, kind, cost_price, sale_price, external_ref, photo_url)
@@ -545,3 +545,7 @@ revoke all on function flora_sync(text, jsonb) from public;
 grant execute on function flora_state(text) to anon, authenticated, service_role;
 grant execute on function flora_sync(text, jsonb) to anon, authenticated, service_role;
 notify pgrst, 'reload schema';
+
+-- Логотип Flora24, який вона показує замість відсутнього фото, фотографією товару не вважається
+update products set photo_url = null where photo_url like 'https://my.flora24.online/%';
+update bouquets set photo_url = null where photo_url like 'https://my.flora24.online/%';

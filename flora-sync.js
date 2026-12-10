@@ -54,6 +54,8 @@
     [/уклон|uklon|маркетплейс|glovo/i, 'other'],
     [/дзвінок|телефон/i, 'phone'],
   ];
+  // справжнє фото товару чи букета; логотип Flora24, який вона показує замість відсутнього фото, не беремо
+  const realImg = im => { const src = im ? (im.currentSrc || im.getAttribute('src') || '') : ''; return /^https:\/\//.test(src) && !/logo|placeholder|no[-_]?image/i.test(src) && !src.startsWith(location.origin + '/') ? src : null; };
   const channelOf = labels => { let channel = null, brand = null; for (const [re, ch, br] of CH) if (labels.some(l => re.test(l))) { channel = channel || ch; brand = brand || br || null; } return { channel, brand }; };
   const pmOne = s => /cash|готів|налич/i.test(s) ? 'cash' : /terminal|термінал/i.test(s) ? 'terminal' : /посилан|link/i.test(s) ? 'link' : /iban|рахун|безгот/i.test(s) ? 'iban' : /карт|card/i.test(s) ? 'card' : 'other';
   const pmOf = t => { const parts = clean(t).split(',').map(clean).filter(x => x && x !== '—'); if (!parts.length) return 'other'; const set = [...new Set(parts.map(pmOne))]; return set.length === 1 ? set[0] : 'mixed'; };
@@ -288,8 +290,8 @@
     if (want('products')) try {
       log('Товари');
       const L = await list('/products', /product/i, (cell, tr) => { const name = cell('Name'); if (!name) return null; const cat = cell('Category');
-        const im = tr.querySelector('img'); const src = im && (im.currentSrc || im.getAttribute('src') || '');      // фото товару: адреса картинки, яку показує сама сторінка
-        return { name, category: cat && cat !== '—' ? cat : null, cost: uah(cell('Cost')) || 0, price: uah(cell('Price')) || 0, photo: /^https:\/\//.test(src) ? src : null }; });
+        const im = tr.querySelector('img');      // фото товару: адреса картинки, яку показує сама сторінка
+        return { name, category: cat && cat !== '—' ? cat : null, cost: uah(cell('Cost')) || 0, price: uah(cell('Price')) || 0, photo: realImg(im) }; });
       P.products = { rows: L.rows, complete: L.total != null && L.rows.length === L.total };
       log('Товари: ' + L.rows.length + ' із ' + L.total);
     } catch (e) { if (e.message === 'LOGIN') throw e; fail('products', e); }
@@ -315,7 +317,7 @@
         const lines = box.innerText.split('\n').map(clean).filter(Boolean);
         const img = card && card.querySelector('img');
         const name = clean(h.innerText); const qty = lines.length > 2 ? en(lines[lines.length - 1]) : 1;
-        rows.push({ name, price: uah(lines.find(x => /грн/.test(x))) || 0, qty: qty == null ? 1 : qty, img: img && /^https:/.test(img.src) ? img.src : null, cost: bqCost[name] == null ? 0 : bqCost[name] });
+        rows.push({ name, price: uah(lines.find(x => /грн/.test(x))) || 0, qty: qty == null ? 1 : qty, img: realImg(img), cost: bqCost[name] == null ? 0 : bqCost[name] });
       }
       const f = footInfo() || {};
       P.bouquets = { rows, complete: f.total != null && rows.length === f.total };
