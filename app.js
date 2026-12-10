@@ -182,10 +182,10 @@ window.addEventListener('hashchange', route);
 function renderLogin(msg = '') {
   $('#root').innerHTML = `<div class="login card"><h1>🌷 ${esc(CFG.APP_NAME)}</h1>
     <div class="tabs"><button class="on" data-t="in">Вхід</button><button data-t="up">Реєстрація</button></div>
-    <form id="lf" class="grid">
+    <form id="lf" class="grid" method="get" action="">
       <label class="f up" style="display:none">Ім'я<input name="full_name"></label>
-      <label class="f">Email<input name="email" type="email" required autocomplete="username"></label>
-      <label class="f">Пароль<input name="password" type="password" required minlength="6" autocomplete="current-password"></label>
+      <label class="f">Email<input name="email" type="email" required autocomplete="username" id="email"></label>
+      <label class="f">Пароль<input name="password" type="password" required minlength="6" autocomplete="current-password" id="password"></label>
       <button class="p">Увійти</button><div class="small muted">${esc(msg)}</div></form></div>`;
   let mode = 'in';
   $$('.tabs button').forEach(b => b.onclick = () => {
@@ -203,6 +203,14 @@ function renderLogin(msg = '') {
 }
 
 async function boot() {
+  // Якщо форму входу відправив браузер/менеджер паролів напряму (дані опинились в адресі) — одразу прибираємо їх з адреси і входимо
+  const qp = new URLSearchParams(location.search);
+  if (qp.get('email') && qp.get('password')) {
+    const email = qp.get('email'), password = qp.get('password');
+    history.replaceState(null, '', location.pathname + location.hash);
+    const r = await sb.auth.signInWithPassword({ email, password });
+    if (r.error) return renderLogin('Невірний email або пароль');
+  } else if (location.search) history.replaceState(null, '', location.pathname + location.hash);
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return renderLogin();
   S.user = session.user;
