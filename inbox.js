@@ -316,7 +316,7 @@ PAGES.channelsConnect = async id => {
   const help = {
     telegram: `<ol class="small"><li>Відкрийте в Telegram <b>@BotFather</b> → /newbot → придумайте назву (напр. «White Flo Kyiv»).</li><li>Скопіюйте токен, який він видасть, і вставте нижче.</li><li>Клієнти пишуть боту — повідомлення з'являються тут. (Можна підключити бота до бізнес-акаунта Telegram: Налаштування → Telegram для бізнесу → Чат-боти.)</li></ol>`,
     viber: `<ol class="small"><li>Створіть бота на <b>partners.viber.com</b> (Create Bot Account).</li><li>Скопіюйте «Token» і вставте нижче.</li></ol>`,
-    instagram: `<ol class="small"><li>Instagram має бути професійним (бізнес/автор) акаунтом.</li><li>На <b>developers.facebook.com</b> → My Apps → Create App → тип «Business» → додайте продукт <b>Instagram</b> → «API setup with Instagram login».</li><li>У розділі «Generate access tokens» додайте акаунт ${esc(c.brand || '')} і натисніть Generate token — вставте токен нижче.</li><li>У «Configure webhooks» вставте адресу і код підтвердження, які з'являться після натискання «Підключити», та підпишіться на <b>messages</b>.</li></ol>`,
+    instagram: `<ol class="small"><li>Відкрийте <a href="https://business.facebook.com/latest/settings/system_users" target="_blank">Meta Business Suite → Налаштування → Системні користувачі</a> (компанія WHITE FLO).</li><li>Оберіть <b>WhiteFloDirectBot</b> → «Призначити об'єкти»: додайте <b>сторінки</b> Facebook і <b>акаунти Instagram</b> White Flo та Broom Room (повний доступ).</li><li>«Створити маркер» → застосунок <b>Flowers Direct Agent</b> → термін «Ніколи» → дозволи: instagram_basic, instagram_manage_messages, pages_show_list, pages_manage_metadata, pages_messaging, business_management.</li><li>Скопіюйте маркер і вставте нижче. Для другого акаунта Instagram вставляти ще раз не треба — залиште поле порожнім.</li></ol><p class="small muted">Нові повідомлення CRM забирає сама раз на хвилину.</p>`,
     facebook: `<ol class="small"><li>У тому ж застосунку Meta додайте продукт Messenger, згенеруйте токен сторінки.</li><li>Вебхук — та сама адреса і код, що й для Instagram (з'являться після підключення).</li></ol>`,
   }[c.kind];
   const m = modal(`Підключити: ${c.name}`, `${help}<label class="f">Токен<input id="cht" type="password" autocomplete="off" placeholder="${c.connected_at ? 'вже збережено — залиште порожнім, щоб перепідключити' : 'вставте токен'}"></label>
@@ -326,6 +326,15 @@ PAGES.channelsConnect = async id => {
     const { data, error } = await fn('inbox-send', { action: 'connect', channel_id: id, token: $('#cht', m.el).value });
     e.target.disabled = false;
     if (error) { $('#chr', m.el).innerHTML = `<div style="color:var(--err)">${esc(error)}</div>`; return; }
-    $('#chr', m.el).innerHTML = `<div class="tag">✓ Підключено ${esc(data.username || '')}</div>` + (['instagram', 'facebook'].includes(c.kind) ? `<p class="small">Вставте в Meta → Webhooks:<br>Callback URL: <input readonly style="width:100%" value="${esc(data.meta_webhook)}"><br>Verify token: <input readonly style="width:100%" value="${esc(data.verify_token)}"></p>` : '');
+    if (data.choose) {
+      $('#chr', m.el).innerHTML = `<p>Який акаунт підключити до «${esc(c.name)}»?</p>` + data.choose.map(a => `<button class="s" data-acc="${esc(a.id)}" style="margin:3px">${a.ig ? '📸 @' + esc(a.ig) : '📘'} · ${esc(a.page)}</button>`).join('');
+      $$('[data-acc]', m.el).forEach(b => b.onclick = async () => {
+        b.disabled = true;
+        const r2 = await fn('inbox-send', { action: 'connect', channel_id: id, account_id: b.dataset.acc });
+        $('#chr', m.el).innerHTML = r2.error ? `<div style="color:var(--err)">${esc(r2.error)}</div>` : `<div class="tag">✓ Підключено ${esc(r2.data.username || '')}</div><p class="small muted">Перші повідомлення з'являться в «Переписках» протягом хвилини.</p>`;
+      });
+      return;
+    }
+    $('#chr', m.el).innerHTML = `<div class="tag">✓ Підключено ${esc(data.username || '')}</div>` + (['instagram', 'facebook'].includes(c.kind) ? '<p class="small muted">Перші повідомлення з’являться в «Переписках» протягом хвилини.</p>' : '');
   };
 };

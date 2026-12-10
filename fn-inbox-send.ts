@@ -29,6 +29,12 @@ async function sendTo(channel: any, token: string, to: string, text: string): Pr
   throw new Error('Невідомий канал');
 }
 
+async function sendViaPage(pageId: string, pageToken: string, to: string, text: string): Promise<string | null> {
+  const r = await fetch(`https://graph.facebook.com/v21.0/${pageId}/messages?access_token=${pageToken}`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ recipient: { id: to }, message: { text } }) });
+  const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error?.message || 'Meta error'); return j.message_id ?? null;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
@@ -42,10 +48,12 @@ Deno.serve(async (req) => {
       const text = String(body.text ?? '').trim();
       if (!text) return json({ error: 'Порожнє повідомлення' }, 400);
       const { data: conv } = await admin.from('conversations').select('*, channels(*)').eq('id', body.conversation_id).single();
-      const { data: sec } = await admin.from('channel_secrets').select('token').eq('channel_id', conv.channel_id).single();
+      const { data: sec } = await admin.from('channel_secrets').select('token,extra').eq('channel_id', conv.channel_id).single();
       if (!sec?.token) return json({ error: 'Канал не підключений' }, 400);
       try {
-        const extId = await sendTo(conv.channels, sec.token, conv.external_user_id, text);
+        const extId = sec.extra?.mode === 'fb'
+          ? await sendViaPage(sec.extra.page_id, sec.extra.page_token, conv.external_user_id, text)
+          : await sendTo(conv.channels, sec.token, conv.external_user_id, text);
         await admin.from('messages').insert({ conversation_id: conv.id, direction: 'out', text, external_id: extId, sent_by: me!.id });
         return json({ ok: true });
       } catch (e) {
@@ -59,6 +67,15 @@ Deno.serve(async (req) => {
       const { data: channel } = await admin.from('channels').select('*').eq('id', body.channel_id).single();
       const token = String(body.token ?? '').trim();
       if (token) await admin.from('channel_secrets').upsert({ channel_id: channel.id, token }, { onConflict: 'channel_id' });
+      else if (['instagram', 'facebook'].includes(channel.kind)) {
+        // той самий токен системного користувача, що вже введений для іншого каналу Instagram/Facebook
+        const { data: own } = await admin.from('channel_secrets').select('token').eq('channel_id', channel.id).maybeSingle();
+        if (!own?.token) {
+          const { data: others } = await admin.from('channels').select('id').in('kind', ['instagram', 'facebook']).neq('id', channel.id);
+          const { data: src } = await admin.from('channel_secrets').select('token').in('channel_id', (others ?? []).map((o: any) => o.id)).not('token', 'is', null).limit(1);
+          if (src?.[0]?.token) await admin.from('channel_secrets').upsert({ channel_id: channel.id, token: src[0].token }, { onConflict: 'channel_id' });
+        }
+      }
       const { data: sec } = await admin.from('channel_secrets').select('*').eq('channel_id', channel.id).single();
       if (!sec?.token) return json({ error: 'Вкажіть токен' }, 400);
       const hook = `${URL_}/functions/v1/inbox-webhook?ch=${channel.id}`;
@@ -78,13 +95,25 @@ Deno.serve(async (req) => {
         const acc = await (await fetch('https://chatapi.viber.com/pa/get_account_info', { method: 'POST', headers: { 'X-Viber-Auth-Token': sec.token }, body: '{}' })).json();
         info = { external_id: acc.id, username: acc.uri };
       }
-      if (channel.kind === 'instagram') {
+      if (['instagram', 'facebook'].includes(channel.kind) && !sec.token.startsWith('IG')) {
+        // токен системного користувача / Facebook: шукаємо сторінки і привʼязані акаунти Instagram
+        const acc = await (await fetch(`https://graph.facebook.com/v21.0/me/accounts?fields=id,name,access_token,instagram_business_account{id,username}&limit=50&access_token=${sec.token}`)).json();
+        if (acc.error) throw new Error(acc.error.message);
+        const list = (acc.data ?? []).filter((p: any) => channel.kind === 'facebook' || p.instagram_business_account);
+        if (!list.length) throw new Error(channel.kind === 'instagram' ? 'Токен не бачить жодної сторінки Facebook з привʼязаним Instagram. Дайте системному користувачу доступ до сторінок White Flo / Broom Room.' : 'Токен не бачить жодної сторінки Facebook');
+        const pick = list.find((p: any) => p.id === body.account_id || p.instagram_business_account?.id === body.account_id);
+        if (!pick) return json({ choose: list.map((p: any) => ({ id: p.id, page: p.name, ig: p.instagram_business_account?.username ?? null })) });
+        const igId = pick.instagram_business_account?.id ?? null;
+        await admin.from('channel_secrets').update({ extra: { mode: 'fb', page_id: pick.id, page_token: pick.access_token, ig_id: igId ?? pick.id } }).eq('channel_id', channel.id);
+        await fetch(`https://graph.facebook.com/v21.0/${pick.id}/subscribed_apps?subscribed_fields=messages,message_echoes&access_token=${pick.access_token}`, { method: 'POST' }).catch(() => {});
+        info = { external_id: String(igId ?? pick.id), username: igId ? '@' + pick.instagram_business_account.username : pick.name };
+      } else if (channel.kind === 'instagram') {
         const r = await (await fetch(`https://graph.instagram.com/v21.0/me?fields=user_id,username&access_token=${sec.token}`)).json();
         if (r.error) throw new Error(r.error.message);
         info = { external_id: String(r.user_id), username: '@' + r.username };
         await fetch(`https://graph.instagram.com/v21.0/me/subscribed_apps?subscribed_fields=messages&access_token=${sec.token}`, { method: 'POST' }).catch(() => {});
       }
-      if (channel.kind === 'facebook') {
+      if (channel.kind === 'facebook' && false) {
         const r = await (await fetch(`https://graph.facebook.com/v21.0/me?fields=id,name&access_token=${sec.token}`)).json();
         if (r.error) throw new Error(r.error.message);
         info = { external_id: String(r.id), username: r.name };
