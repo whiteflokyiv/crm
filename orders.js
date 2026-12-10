@@ -1,12 +1,13 @@
 /* ===== Замовлення і календар ===== */
 'use strict';
 PAGES.orders = {
-  view: 'list', date: localDate(), status: 'active', all: false,
+  view: 'list', calMode: 'month', date: localDate(), status: 'active', all: false,
   async render(el, id) {
     el.innerHTML = `<div class="page-head"><h1>Замовлення</h1><button class="p" onclick="PAGES.orders.edit()">${ic('plus', 'sm')} Замовлення</button></div>
       <div class="row" style="margin-bottom:10px">
         <div class="chips"><button class="${this.view === 'list' ? 'on' : ''}" onclick="PAGES.orders.view='list';route()">Список</button><button class="${this.view === 'cal' ? 'on' : ''}" onclick="PAGES.orders.view='cal';route()">Календар</button></div>
-        <button class="i" aria-label="Раніше" onclick="PAGES.orders.shift(-${this.view === 'cal' ? 7 : 1})">${ic('chevron-left')}</button><input type="date" aria-label="Дата" value="${this.date}" onchange="PAGES.orders.date=this.value||localDate();route()"><button class="i" aria-label="Пізніше" onclick="PAGES.orders.shift(${this.view === 'cal' ? 7 : 1})">${ic('chevron-right')}</button>
+        ${this.view === 'cal' ? `<div class="chips"><button class="${this.calMode === 'month' ? 'on' : ''}" onclick="PAGES.orders.calMode='month';route()">Місяць</button><button class="${this.calMode === 'week' ? 'on' : ''}" onclick="PAGES.orders.calMode='week';route()">Тиждень</button></div>` : ''}
+        <button class="i" aria-label="${this.view === 'cal' ? (this.calMode === 'month' ? 'Попередній місяць' : 'Попередній тиждень') : 'Попередній день'}" onclick="PAGES.orders.shift(-1)">${ic('chevron-left')}</button><input type="date" aria-label="Дата" value="${this.date}" onchange="PAGES.orders.date=this.value||localDate();route()"><button class="i" aria-label="${this.view === 'cal' ? (this.calMode === 'month' ? 'Наступний місяць' : 'Наступний тиждень') : 'Наступний день'}" onclick="PAGES.orders.shift(1)">${ic('chevron-right')}</button>
         <button onclick="PAGES.orders.date=localDate();route()">Сьогодні</button>
         ${this.view === 'list' ? `<select aria-label="Статус" onchange="PAGES.orders.status=this.value;route()">${optKV({ active: 'Активні', all: 'Усі', ...OSTATUS }, this.status)}</select>
         <label class="small"><input type="checkbox" ${this.all ? 'checked' : ''} onchange="PAGES.orders.all=this.checked;route()"> усі дати</label>` : ''}
@@ -15,7 +16,12 @@ PAGES.orders = {
     if (this.view === 'cal') await this.calendar($('#ol', el)); else await this.list($('#ol', el));
     if (id) this.open(id);
   },
-  shift(n) { this.date = addDays(this.date, n); route(); },
+  // стрілки: у списку — день, у календарі — тиждень або місяць
+  shift(dir) {
+    if (this.view === 'cal' && this.calMode === 'month') { const d = new Date(this.date + 'T12:00:00'); d.setDate(1); d.setMonth(d.getMonth() + dir); this.date = localDate(d); }
+    else this.date = addDays(this.date, dir * (this.view === 'cal' ? 7 : 1));
+    route();
+  },
   base() {
     let r = sb.from('orders').select('*, clients(name,phone)');
     if (!this.allShops) r = r.eq('shop_id', S.shop);
@@ -36,13 +42,27 @@ PAGES.orders = {
         <td><span class="tag ${OSTATUS_TAG[o.status]}">${OSTATUS[o.status]}</span></td></tr>`).join('')}</table></div>` : `<div class="card empty">${ic('calendar-check')}${this.all ? 'Замовлень немає' : 'На ' + dd(this.date) + ' замовлень немає'}</div>`;
   },
   async calendar(box) {
-    const d = new Date(this.date + 'T12:00:00'); const dow = (d.getDay() + 6) % 7; const start = addDays(this.date, -dow);
-    const days = [...Array(7)].map((_, i) => addDays(start, i));
-    const rows = await q(this.base().gte('due_date', days[0]).lte('due_date', days[6]).neq('status', 'cancelled').order('due_time'));
-    const t = localDate();
-    box.innerHTML = `<div class="cal">${days.map(day => { const os = rows.filter(o => o.due_date === day);
-      return `<div class="d ${day === t ? 't' : ''}" onclick="PAGES.orders.date='${day}';PAGES.orders.view='list';route()"><b>${new Date(day + 'T12:00:00').toLocaleDateString('uk-UA', { weekday: 'short', day: 'numeric', month: 'short' })}</b> <div class="muted">${os.length ? `${os.length} зам., ${money(os.reduce((a, o) => a + +o.total, 0))}` : ''}</div>
-        ${os.map(o => `<div class="o" onclick="event.stopPropagation();PAGES.orders.open('${o.id}')">${esc(o.due_time || '')} ${esc(o.recipient_name || o.clients?.name || '№' + o.number)}</div>`).join('')}</div>`; }).join('')}</div>`;
+    const month = this.calMode === 'month';
+    const d = new Date(this.date + 'T12:00:00');
+    let start, n;
+    if (month) {      // повні тижні, що накривають місяць: від понеділка до неділі
+      const first = new Date(d.getFullYear(), d.getMonth(), 1, 12), lead = (first.getDay() + 6) % 7;
+      start = addDays(localDate(first), -lead); n = Math.ceil((lead + new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()) / 7) * 7;
+    } else { start = addDays(this.date, -((d.getDay() + 6) % 7)); n = 7; }
+    const days = [...Array(n)].map((_, i) => addDays(start, i));
+    const rows = await q(this.base().gte('due_date', days[0]).lte('due_date', days[n - 1]).neq('status', 'cancelled').order('due_time').limit(1000));
+    const by = {}; rows.forEach(o => (by[o.due_date] = by[o.due_date] || []).push(o));
+    const t = localDate(), cur = this.date.slice(0, 7), max = month ? 3 : 99;
+    const title = d.toLocaleDateString('uk-UA', { month: 'long', year: 'numeric' }).replace(/\s*р\.?$/, '');
+    const inMonth = rows.filter(o => o.due_date.slice(0, 7) === cur);
+    box.innerHTML = `${month ? `<div class="cal-top"><b>${title[0].toUpperCase() + title.slice(1)}</b><span class="muted small">${inMonth.length ? `${inMonth.length} зам., ${money(inMonth.reduce((a, o) => a + +o.total, 0))}` : 'замовлень немає'}</span></div>
+      <div class="cal-wd" aria-hidden="true">${['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'нд'].map(w => `<span>${w}</span>`).join('')}</div>` : ''}
+      <div class="cal ${month ? 'month' : 'week'}">${days.map(day => { const os = by[day] || []; const dt = new Date(day + 'T12:00:00');
+        const full = dt.toLocaleDateString('uk-UA', { weekday: 'short', day: 'numeric', month: 'short' });
+        return `<div class="d ${day === t ? 't' : ''} ${month && day.slice(0, 7) !== cur ? 'out' : ''} ${os.length ? 'has' : ''}" data-n="${os.length || ''}" title="${full}${os.length ? ': ' + os.length + ' зам.' : ''}" onclick="PAGES.orders.date='${day}';PAGES.orders.view='list';route()">
+          <div class="dh"><b>${month ? dt.getDate() : full}</b>${os.length ? `<span class="muted">${os.length} зам., ${money(os.reduce((a, o) => a + +o.total, 0))}</span>` : ''}</div>
+          ${os.slice(0, max).map(o => `<div class="o ${OSTATUS_TAG[o.status] || ''}" title="${esc(OSTATUS[o.status] || '')}" onclick="event.stopPropagation();PAGES.orders.open('${o.id}')">${esc(String(o.due_time || '').slice(0, 5))} ${esc(o.recipient_name || o.clients?.name || '№' + o.number)}</div>`).join('')}
+          ${os.length > max ? `<div class="more">ще ${os.length - max}</div>` : ''}</div>`; }).join('')}</div>`;
   },
   async open(id) {
     const o = await q(sb.from('orders').select('*, order_items(*), clients(*)').eq('id', id).single());
