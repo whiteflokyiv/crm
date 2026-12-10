@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Квіти з доставкою</title>
+<style>
+  :root{--ink:#1f2a24;--muted:#6b7570;--accent:#2f6b4f;--bg:#faf8f3;--line:#e8e3d8}
+  *{box-sizing:border-box} body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+  header{padding:28px 18px 10px;text-align:center} header h1{margin:0;font-size:26px} header p{color:var(--muted);margin:6px 0 0}
+  .wrap{max-width:1100px;margin:0 auto;padding:0 14px 120px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-top:16px}
+  .it{background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+  .it .ph{aspect-ratio:1/1;background:#efe9dd center/cover no-repeat}
+  .it .b{padding:10px 12px;display:flex;flex-direction:column;gap:6px;flex:1}
+  .it .n{font-weight:600} .it .d{font-size:13px;color:var(--muted);flex:1}
+  .it .pr{font-size:18px;font-weight:700}
+  button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:10px 14px;background:var(--accent);color:#fff}
+  button.g{background:#fff;color:var(--ink);border:1px solid var(--line)}
+  .bar{position:fixed;left:0;right:0;bottom:0;background:#1f2a24;color:#fff;padding:12px 16px;display:none;align-items:center;gap:10px}
+  .bar b{flex:1}
+  .mb{position:fixed;inset:0;background:rgba(0,0,0,.4);display:none;align-items:flex-start;justify-content:center;overflow:auto;padding:20px 10px}
+  .m{background:#fff;border-radius:16px;max-width:520px;width:100%;padding:18px}
+  .m label{display:flex;flex-direction:column;font-size:13px;color:var(--muted);gap:4px;margin-top:10px}
+  .m input,.m textarea,.m select{font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px;color:var(--ink)}
+  .line{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px dashed var(--line)}
+  .line span{flex:1}
+  .q{display:flex;gap:4px;align-items:center} .q button{padding:4px 10px}
+  .tabs{display:flex;gap:8px;justify-content:center;margin-top:10px} .tabs button{background:#fff;color:var(--ink);border:1px solid var(--line)} .tabs button.on{background:var(--accent);color:#fff}
+</style>
+</head>
+<body>
+<header><h1 id="t">Квіти</h1><p id="sub"></p></header>
+<div class="wrap"><div class="tabs"><button class="on" data-f="all">Усе</button><button data-f="bq">Готові букети</button><button data-f="pr">Квіти поштучно</button></div><div class="grid" id="g"></div></div>
+<div class="bar" id="bar"><b id="bt"></b><button onclick="openCart()">Оформити</button></div>
+<div class="mb" id="mb"><div class="m" id="m"></div></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+const sb = supabase.createClient(CRM_CONFIG.SUPABASE_URL, CRM_CONFIG.SUPABASE_ANON_KEY);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = n => (+n||0).toLocaleString('uk-UA') + ' ₴';
+let items = [], cart = [], cfg = {}, filter = 'all';
+async function load() {
+  const [s, p, b] = await Promise.all([
+    sb.from('settings').select('value').eq('key','store').maybeSingle(),
+    sb.from('products').select('id,name,sale_price,photo_url,description,unit').order('name'),
+    sb.from('bouquets').select('id,name,price,photo_url,description,shop_id').order('created_at',{ascending:false}),
+  ]);
+  cfg = s.data?.value || {};
+  document.title = cfg.title || 'Квіти'; t.textContent = cfg.title || 'Квіти';
+  sub.textContent = [cfg.note, cfg.phone].filter(Boolean).join(' · ');
+  items = [...(b.data||[]).filter(x => !cfg.shop_id || x.shop_id === cfg.shop_id).map(x => ({...x, kind:'bq'})), ...(p.data||[]).map(x => ({...x, price:x.sale_price, kind:'pr'}))];
+  draw();
+}
+function draw() {
+  g.innerHTML = items.filter(i => filter==='all' || i.kind===filter).map(i => `<div class="it"><div class="ph" style="${i.photo_url?`background-image:url('${esc(i.photo_url)}')`:''}"></div>
+    <div class="b"><div class="n">${esc(i.name)}</div><div class="d">${esc(i.description||'')}${i.kind==='bq'?'<br>Готовий букет — в одному екземплярі':''}</div>
+    <div class="pr">${money(i.price)}${i.kind==='pr'?' <small style="font-weight:400;color:var(--muted)">/ '+esc(i.unit)+'</small>':''}</div>
+    <button onclick="add('${i.id}')">${cart.find(c=>c.id===i.id)?'✓ У кошику':'У кошик'}</button></div></div>`).join('') || '<p style="text-align:center;color:var(--muted)">Скоро тут з’являться букети 🌷</p>';
+  const sum = cart.reduce((a,c)=>a+c.qty*c.price,0);
+  bar.style.display = cart.length ? 'flex' : 'none'; bt.textContent = `${cart.reduce((a,c)=>a+c.qty,0)} шт · ${money(sum)}`;
+}
+function add(id) { const i = items.find(x=>x.id===id); const c = cart.find(x=>x.id===id);
+  if (c) { if (i.kind==='pr') c.qty++; } else cart.push({id, kind:i.kind, name:i.name, price:+i.price, qty: i.kind==='pr' ? (/троянд|роза|rose/i.test(i.name)?11:1) : 1}); draw(); }
+function chq(id, d) { const c = cart.find(x=>x.id===id); c.qty += d; if (c.qty<=0) cart = cart.filter(x=>x!==c); openCart(); draw(); }
+function openCart() {
+  if (!cart.length) { mb.style.display='none'; return; }
+  const sum = cart.reduce((a,c)=>a+c.qty*c.price,0); const fee = +cfg.delivery_fee||0;
+  const tomorrow = new Date(Date.now()+864e5).toISOString().slice(0,10);
+  m.innerHTML = `<h2 style="margin-top:0">Ваше замовлення</h2>${cart.map(c=>`<div class="line"><span>${esc(c.name)}</span>${c.kind==='pr'?`<div class="q"><button class="g" onclick="chq('${c.id}',-1)">−</button>${c.qty}<button class="g" onclick="chq('${c.id}',1)">+</button></div>`:`<button class="g" onclick="chq('${c.id}',-1)">✕</button>`}<b>${money(c.qty*c.price)}</b></div>`).join('')}
+    <form id="f">
+    <label>Ваше ім'я<input name="client_name" required></label>
+    <label>Ваш телефон<input name="client_phone" type="tel" required placeholder="+380"></label>
+    <label>Отримання<select name="delivery_type" onchange="addr.style.display=this.value==='pickup'?'none':'';tot.textContent=money(${sum}+(this.value==='pickup'?0:${fee}))"><option value="delivery">Доставка${fee?' ('+money(fee)+')':''}</option><option value="pickup">Самовивіз</option></select></label>
+    <div id="addr"><label>Адреса доставки<input name="address"></label><label>Ім'я отримувача<input name="recipient_name"></label><label>Телефон отримувача<input name="recipient_phone" type="tel"></label></div>
+    <label>Дата<input type="date" name="due_date" value="${tomorrow}" required></label>
+    <label>Бажаний час<input name="due_time" placeholder="напр. 12:00–15:00"></label>
+    <label>Текст листівки<textarea name="card_text"></textarea></label>
+    <label>Коментар<textarea name="comment"></textarea></label>
+    <p>Разом: <b id="tot">${money(sum+fee)}</b></p>
+    <div style="display:flex;gap:8px"><button type="button" class="g" onclick="mb.style.display='none'">Назад</button><button style="flex:1">Замовити</button></div>
+    <p style="font-size:12px;color:var(--muted)">Менеджер зв'яжеться з вами для підтвердження та оплати.</p></form>`;
+  mb.style.display='flex';
+  document.getElementById('f').onsubmit = async e => {
+    e.preventDefault(); const btn = e.target.querySelector('button:last-of-type'); btn.disabled = true;
+    const f = Object.fromEntries(new FormData(e.target));
+    const shop_id = cfg.shop_id || (await sb.from('shops').select('id').limit(1)).data?.[0]?.id;
+    const { data, error } = await sb.rpc('create_store_order', { p: { ...f, shop_id, items: cart.map(c => c.kind==='bq' ? {bouquet_id:c.id} : {product_id:c.id, qty:c.qty}) } });
+    if (error) { alert(error.message); btn.disabled = false; return; }
+    cart = []; draw();
+    m.innerHTML = `<h2>Дякуємо! 🌷</h2><p>Замовлення №${data.number} прийнято на суму ${money(data.total)}. Ми скоро зателефонуємо.</p><button onclick="mb.style.display='none';load()">Добре</button>`;
+  };
+}
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { filter = b.dataset.f; document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b)); draw(); });
+mb.addEventListener('click', e => { if (e.target === mb) mb.style.display='none'; });
+load();
+</script>
+</body>
+</html>
