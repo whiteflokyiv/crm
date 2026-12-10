@@ -93,19 +93,23 @@ begin
       on conflict (name) do nothing;
 
       with src as (
-        select distinct on (lower(btrim(x.name))) btrim(x.name) as name, x.category, coalesce(x.cost, 0) cost, coalesce(x.price, 0) price
-        from jsonb_to_recordset(p->'products'->'rows') as x(name text, category text, cost numeric, price numeric)
+        select distinct on (lower(btrim(x.name))) btrim(x.name) as name, x.category, coalesce(x.cost, 0) cost, coalesce(x.price, 0) price,
+               case when x.photo ~ '^https://' then x.photo end as photo
+        from jsonb_to_recordset(p->'products'->'rows') as x(name text, category text, cost numeric, price numeric, photo text)
         where btrim(coalesce(x.name, '')) <> ''
       ), upd as (
-        update products pr set cost_price = src.cost, sale_price = src.price, category_id = coalesce(c.id, pr.category_id), is_active = true, external_ref = 'Flora24'
+        -- фото з Flora24 підставляється, лише якщо в CRM свого фото немає (завантажене в CRM не перезаписується)
+        update products pr set cost_price = src.cost, sale_price = src.price, category_id = coalesce(c.id, pr.category_id), is_active = true, external_ref = 'Flora24',
+               photo_url = case when src.photo is not null and (pr.photo_url is null or pr.photo_url like 'https://storage.flora24.online/%') then src.photo else pr.photo_url end
         from src left join categories c on lower(c.name) = lower(src.category)
         where lower(btrim(pr.name)) = lower(src.name)
           and (pr.cost_price <> src.cost or pr.sale_price <> src.price or not pr.is_active or pr.external_ref is distinct from 'Flora24'
-               or (c.id is not null and pr.category_id is distinct from c.id))
+               or (c.id is not null and pr.category_id is distinct from c.id)
+               or (src.photo is not null and (pr.photo_url is null or (pr.photo_url like 'https://storage.flora24.online/%' and pr.photo_url <> src.photo))))
         returning pr.id
       ), ins as (
-        insert into products (name, category_id, kind, cost_price, sale_price, external_ref)
-        select src.name, c.id, coalesce(c.kind, _guess_kind(src.name)), src.cost, src.price, 'Flora24'
+        insert into products (name, category_id, kind, cost_price, sale_price, external_ref, photo_url)
+        select src.name, c.id, coalesce(c.kind, _guess_kind(src.name)), src.cost, src.price, 'Flora24', src.photo
         from src left join categories c on lower(c.name) = lower(src.category)
         where not exists (select 1 from products pr where lower(btrim(pr.name)) = lower(src.name))
         returning id

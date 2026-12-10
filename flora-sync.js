@@ -287,7 +287,9 @@
 
     if (want('products')) try {
       log('Товари');
-      const L = await list('/products', /product/i, cell => { const name = cell('Name'); if (!name) return null; const cat = cell('Category'); return { name, category: cat && cat !== '—' ? cat : null, cost: uah(cell('Cost')) || 0, price: uah(cell('Price')) || 0 }; });
+      const L = await list('/products', /product/i, (cell, tr) => { const name = cell('Name'); if (!name) return null; const cat = cell('Category');
+        const im = tr.querySelector('img'); const src = im && (im.currentSrc || im.getAttribute('src') || '');      // фото товару: адреса картинки, яку показує сама сторінка
+        return { name, category: cat && cat !== '—' ? cat : null, cost: uah(cell('Cost')) || 0, price: uah(cell('Price')) || 0, photo: /^https:\/\//.test(src) ? src : null }; });
       P.products = { rows: L.rows, complete: L.total != null && L.rows.length === L.total };
       log('Товари: ' + L.rows.length + ' із ' + L.total);
     } catch (e) { if (e.message === 'LOGIN') throw e; fail('products', e); }

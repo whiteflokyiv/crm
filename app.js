@@ -97,6 +97,40 @@ function downloadCSV(name, rows) {
   a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
   a.download = name; a.click();
 }
+// Кнопка-око біля кожного поля пароля чи токена: видно, що саме введено (зручно на телефоні)
+function pwEyes(root = document) {
+  root.querySelectorAll('input[type=password]:not([data-eye])').forEach(inp => {
+    inp.dataset.eye = '1';
+    const w = document.createElement('span'); w.className = 'pw';
+    inp.parentNode.insertBefore(w, inp); w.appendChild(inp);
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'pw-eye'; b.setAttribute('aria-label', 'Показати введене'); b.setAttribute('aria-pressed', 'false'); b.innerHTML = ic('eye');
+    b.onclick = e => { e.preventDefault(); const show = inp.type === 'password'; inp.type = show ? 'text' : 'password'; b.innerHTML = ic(show ? 'eye-off' : 'eye'); b.setAttribute('aria-label', show ? 'Сховати введене' : 'Показати введене'); b.setAttribute('aria-pressed', String(show)); inp.focus(); };
+    w.appendChild(b);
+  });
+}
+// На телефоні таблиці-списки стають картками: підписи колонок беруться із заголовка самої таблиці
+function rtTables(root = document) {
+  root.querySelectorAll('.tw table:not([data-rt])').forEach(t => {
+    t.dataset.rt = '1';
+    if (t.querySelector('input,select,textarea')) return;
+    const rows = [...t.rows], head = rows.find(r => r.cells.length && [...r.cells].every(c => c.tagName === 'TH'));
+    if (!head || rows.length < 2) return;
+    const labels = [...head.cells].map(c => c.textContent.trim());
+    head.classList.add('rt-head'); t.classList.add('rt');
+    rows.forEach(r => {
+      if (r === head) return; let titled = false;
+      [...r.cells].forEach((c, i) => {
+        if (c.colSpan > 1) return;
+        c.dataset.l = labels[i] || '';
+        const text = c.textContent.trim();
+        if (!text && c.querySelector('img,.thumb')) c.classList.add('rt-img');
+        else if (!titled && text) { c.classList.add('rt-title'); titled = true; }
+        else if (!text && !c.children.length) c.classList.add('rt-empty');
+      });
+    });
+  });
+}
+new MutationObserver(() => { pwEyes(); rtTables(); }).observe(document.documentElement, { childList: true, subtree: true });
 async function copy(text) { try { await navigator.clipboard.writeText(text); toast('Скопійовано'); } catch { window.prompt('Скопіюйте:', text); } }
 async function uploadPhoto(file, folder) {
   const ext = (file.name.split('.').pop() || 'jpg').toLowerCase();
@@ -205,6 +239,23 @@ function navList() { // без порожніх груп і зайвих роз�
   while (out.length && out[out.length - 1] === null) out.pop();
   return out;
 }
+/* ---------- застосунок: CRM встановлюється на телефон і комп'ютер прямо з браузера ---------- */
+App._install = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); App._install = e; });
+addEventListener('appinstalled', () => { App._install = null; toast('Застосунок встановлено'); });
+if ('serviceWorker' in navigator && location.protocol === 'https:') addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+App.installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+App.installBox = () => {
+  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1), android = /Android/.test(ua);
+  const inApp = /Telegram|Instagram|FBAN|FBAV|Viber|Line\//i.test(ua) || (ios && !/Safari/.test(ua));
+  const steps = ios ? `<ol><li>Відкрийте цю сторінку саме в <b>Safari</b>${inApp ? ' (зараз вона відкрита всередині іншого застосунку: натисніть «…» або значок компаса і оберіть «Відкрити в Safari»)' : ''}.</li><li>Натисніть <b>«Поділитися»</b> (квадрат зі стрілкою вгору).</li><li>Оберіть <b>«На початковий екран»</b> → «Додати».</li></ol>`
+    : android ? `<ol><li>Відкрийте цю сторінку в <b>Chrome</b>.</li><li>Меню <b>⋮</b> → <b>«Встановити застосунок»</b> (або «Додати на головний екран»).</li></ol>`
+    : `<ol><li><b>Chrome або Edge</b> (Windows і Mac): значок встановлення в адресному рядку праворуч або меню ⋮ → «Транслювати, зберегти та поділитися» → «Встановити сторінку як застосунок».</li><li><b>Safari на Mac</b>: меню «Файл» → «Додати до Dock».</li></ol>`;
+  const m = modal('Застосунок White Flo CRM', `<p style="margin-top:0">CRM встановлюється як звичайний застосунок: окрема іконка, окреме вікно без адресного рядка. Працює на iPhone, Android, Windows і Mac, оновлюється сама.</p>
+    ${App._install ? `<button class="p big" id="inst-go" style="width:100%">${ic('monitor-down')} Встановити зараз</button><p class="small muted">Або вручну:</p>` : ''}${steps}
+    <p class="small muted">Вхід той самий: пошта і пароль. Звук і сповіщення налаштовуються на кожному пристрої окремо.</p>`);
+  if ($('#inst-go', m.el)) $('#inst-go', m.el).onclick = async () => { const e = App._install; if (!e) return; e.prompt(); try { await e.userChoice; } catch {} App._install = null; m.close(); };
+};
 function shell() {
   const cur = location.hash.replace(/^#\/?/, '').split('/')[0];
   const nav = navList();
@@ -213,6 +264,7 @@ function shell() {
   $('#root').innerHTML = `<div class="layout">
     <aside class="side"><a class="brand" href="#/">${brandMark(30)}<b>White Flo</b><small>CRM</small></a>${shopSel}
       <nav>${nav.map(n => n === null ? '<div class="gap"></div>' : link(n)).join('')}</nav>
+      ${App.installed() ? '' : `<button class="install" onclick="App.installBox()">${ic('smartphone', 'sm')}<span>Встановити застосунок</span></button>`}
       <div class="me"><div><b>${esc(S.profile.full_name || '')}</b>${ROLE[S.profile.role]}</div><button class="s i" onclick="App.logout()" aria-label="Вийти" title="Вийти">${ic('log-out', 'sm')}</button></div></aside>
     <main><div class="topbar"><a class="brand" href="#/">${brandMark(24)}White Flo</a>${shopSel}<button class="i" onclick="App.menu()" aria-label="Меню">${ic('menu')}</button></div><div id="page"></div></main>
     <nav class="bottom">${nav.filter(n => n && ['', 'inbox', 'pos', 'orders'].includes(n[0])).map(link).join('')}
@@ -220,6 +272,7 @@ function shell() {
 }
 App.menu = () => {
   const m = modal('Меню', `<div class="grid" style="grid-template-columns:1fr 1fr;gap:8px">${navList().filter(Boolean).map(n => `<a class="btn" style="justify-content:flex-start" href="#/${n[0]}">${ic(n[1])} ${n[2]}</a>`).join('')}</div>
+    ${App.installed() ? '' : `<button style="margin-top:12px;width:100%" onclick="App.installBox()">${ic('smartphone', 'sm')} Встановити застосунок на цей пристрій</button>`}
     <div class="row" style="margin-top:16px"><span class="muted small sp">${esc(S.profile.full_name || '')}, ${ROLE[S.profile.role].toLowerCase()}</span><button onclick="App.logout()">${ic('log-out', 'sm')} Вийти</button></div>`);
   $$('a', m.el).forEach(a => a.addEventListener('click', m.close));
 };
