@@ -57,7 +57,7 @@ async function keepMedia(att: any[], convId: string, mid: string) {
     if (!/^(share|story_reply|story_mention)$/.test(a.type ?? '') || !a.url || a.media) continue;
     try {
       const r = await fetch(a.url);
-      if (!r.ok) { await r.body?.cancel(); continue; }
+      if (!r.ok) { if (r.status >= 400 && r.status < 500) a.media = 'gone'; await r.body?.cancel(); continue; }   // історія зникла (24 години) або допис видалено
       const ct = (r.headers.get('content-type') ?? '').split(';')[0];
       if (/^video\//.test(ct)) { a.media = 'video'; await r.body?.cancel(); continue; }
       if (!/^image\//.test(ct)) { await r.body?.cancel(); continue; }

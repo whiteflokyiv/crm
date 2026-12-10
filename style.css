@@ -20,10 +20,10 @@
   --warn:var(--amber); --warn-bg:var(--amber-soft); --err:var(--red); --err-bg:var(--red-soft);
 
   /* поверхні й нейтральні відтінки, які в нічному режимі стають темними */
-  --hover:var(--hover); --chip:var(--chip); --chip-ink:var(--chip-ink); --line-strong:var(--line-strong); --placeholder:var(--placeholder); --badge:var(--badge);
+  --hover:#FAF8FB; --chip:#EFEAF2; --chip-ink:#5D5364; --line-strong:#D5CBDB; --placeholder:#A99FAF; --badge:#8C7F93;
   --sel:var(--plum); --on-sel:#fff; --sel-ink:var(--plum);
-  --green-ink:var(--green-ink); --amber-ink:var(--amber-ink); --red-ink:var(--red-ink); --rose-ink:var(--rose-ink); --rose-line:var(--rose-line); --red-line:var(--red-line); --amber-line:var(--amber-line);
-  --unread:var(--unread); --unread-2:var(--unread-2); --bar:rgba(255,255,255,.96); --overlay:rgba(38,20,42,.46);
+  --green-ink:#0E4A37; --amber-ink:#6B4307; --red-ink:#8E1F27; --rose-ink:#B02A5E; --rose-line:#F3D5E1; --red-line:#F1CDD0; --amber-line:#E7CF96;
+  --unread:#F1F4FF; --unread-2:#E7ECFF; --bar:rgba(255,255,255,.96); --overlay:rgba(38,20,42,.46);
   --toast-bg:var(--plum-900); --toast-ink:#fff; --link:var(--green); --link-2:var(--green-600);
 }
 *{box-sizing:border-box}
