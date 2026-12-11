@@ -174,13 +174,34 @@
     return { path, heads, rows: out, total: f.total == null ? null : f.total, range: clean((rangeBtn() || {}).innerText || ''), text: out.length ? '' : text() };
   };
   // картка: текст, усі вкладки, фото
+  // відкрити картку; Flora24 іноді перенаправляє на іншу адресу (зміна → каса), тому чекаємо будь-якої нової сторінки
+  const goCard = async (path, readyRe, ms = 15000) => {
+    const from = location.pathname + location.search;
+    history.pushState({}, '', path); window.dispatchEvent(new PopStateEvent('popstate', { state: {} }));
+    const t0 = Date.now(); let last = '', same = 0;
+    while (Date.now() - t0 < ms) {
+      await sleep(200); if (loggedOut()) throw new Error('LOGIN');
+      const here = location.pathname + location.search; if (here === from && path !== from) continue;
+      const t = mainEl().innerText; if (readyRe && !readyRe.test(t)) continue;
+      if (t.length > 80 && t === last) { if (++same >= 3) return true; } else { same = 0; last = t; }
+    }
+    return false;
+  };
   const readCard = async (path, readyRe) => {
-    if (!(await goDetail(path, readyRe || /\S{3}/))) { if (!(await goPage(path))) return null; }
+    if (!(await goCard(path, readyRe))) return null;
     await sleep(500);
-    const d = { path, text: text(), images: imgs(), tabs: {} };
-    const tabs = [...document.querySelectorAll('[role=tab]')].filter(outPop).map(x => clean(x.innerText)).filter(Boolean);
-    for (const t of tabs.slice(1)) { const p = await tabPanel(t); if (p != null) d.tabs[t] = p.slice(0, 20000); d.images.push(...imgs().filter(x => !d.images.includes(x))); }
-    if (tabs[0]) { const p = await tabPanel(tabs[0]); if (p != null) d.tabs[tabs[0]] = p.slice(0, 20000); }
+    const d = { path, url: location.pathname + location.search, text: text(), images: imgs(), tabs: {} };
+    const tabEls = () => [...document.querySelectorAll('[role=tab]')].filter(outPop);
+    const panel = () => [...document.querySelectorAll('[role=tabpanel]')].filter(x => x.getAttribute('data-state') === 'active' || x.offsetParent !== null).map(x => x.innerText).join('\n');
+    const act = tabEls().find(x => x.getAttribute('aria-selected') === 'true');
+    if (act) d.tabs[clean(act.innerText)] = panel().slice(0, 20000);           // відкрита вкладка — без зайвого кліку
+    for (const b of tabEls()) {
+      const name = clean(b.innerText); if (!name || name in d.tabs) continue;
+      b.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); b.click();
+      let last = null, same = 0;
+      for (let i = 0; i < 20; i++) { await sleep(120); if (b.getAttribute('aria-selected') !== 'true') continue; const t = panel(); if (t === last) { if (++same >= 2) break; } else { same = 0; last = t; } }
+      d.tabs[name] = (last || panel()).slice(0, 20000); d.images.push(...imgs().filter(x => !d.images.includes(x)));
+    }
     return d;
   };
 
@@ -239,7 +260,8 @@
     }
     if (parts.includes('details')) for (const p of DETAIL) {
       const L = lists[p]; if (!L) continue; let n = 0;
-      for (const r of L.rows) { if (!r.href) continue;
+      const skipC = new Set(opts.skipCards || []);
+      for (const r of L.rows) { if (!r.href || skipC.has(r.href)) continue;
         try { S.step = 'Картка ' + p + ' ' + (++n) + '/' + L.rows.length; const d = await readCard(r.href); if (d) await put('card', r.href, { list: p, cells: r.cells, ...d }); }
         catch (e) { if (e.message === 'LOGIN') throw e; fail('card ' + r.href, e); } }
     }
