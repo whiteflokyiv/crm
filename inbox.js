@@ -148,6 +148,33 @@ document.addEventListener('pointerdown', () => Sound.unlock(), { capture: true, 
 document.addEventListener('keydown', () => Sound.unlock(), { capture: true });
 
 /* ---------- глобальні сповіщення ---------- */
+// Пуш на цей пристрій (Web Push). На iPhone працює лише з CRM, встановленої на екран «Додому» (iOS 16.4+).
+const Push = {
+  supported: () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window,
+  ios: () => /iPhone|iPad|iPod/.test(navigator.userAgent),
+  standalone: () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true,
+  b64: s => { const p = '='.repeat((4 - s.length % 4) % 4), r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, c => c.charCodeAt(0)); },
+  async sub() { if (!this.supported()) return null; const r = await navigator.serviceWorker.getRegistration(); return r ? r.pushManager.getSubscription() : null; },
+  async state() {
+    if (!this.supported()) return this.ios() && !this.standalone() ? 'install' : 'unsupported';
+    if (Notification.permission === 'denied') return 'denied';
+    return (await this.sub()) && Notification.permission === 'granted' ? 'on' : 'off';
+  },
+  async save(s) { const j = s.toJSON(); await q(sb.rpc('push_subscribe', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_ua: navigator.userAgent })); },
+  async enable() {                         // викликати лише з натискання кнопки
+    const perm = await Notification.requestPermission(); if (perm !== 'granted') return perm;
+    const reg = await navigator.serviceWorker.ready;
+    const key = await q(sb.rpc('push_public_key'));
+    if (!key) throw new Error('Сервер ще не створив ключ для пушів — спробуйте за хвилину');
+    let s = await reg.pushManager.getSubscription();
+    if (!s) s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: this.b64(key) });
+    await this.save(s); return 'on';
+  },
+  async disable() { const s = await this.sub(); if (s) { await sb.from('push_subs').delete().eq('endpoint', s.endpoint); await s.unsubscribe(); } },
+  async refresh() { try { if (Notification.permission === 'granted') { const s = await this.sub(); if (s) await this.save(s); } } catch (e) { /* немає мережі */ } },
+};
+window.Push = Push;
+
 const Notify = {
   unanswered: 0, urgent: 0, fresh: 0, started: false,
   async refresh() {
@@ -177,7 +204,7 @@ const Notify = {
   },
   start() {
     if (this.started || !S.profile || S.profile.role === 'courier') return;
-    this.started = true;
+    this.started = true; Push.refresh();
     sb.channel('inbox-global').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: 'direction=eq.in' }, async p => {
       const m = p.new;
       if (Date.now() - new Date(m.created_at) > 10 * 60000) { this.refresh(); return; }   // історія, а не нове повідомлення
@@ -185,7 +212,7 @@ const Notify = {
       const title = `${c?.name || 'Клієнт'} (${c?.channels?.name || 'переписка'})`;
       if (!(location.hash.startsWith('#/inbox') && IB.conv?.id === m.conversation_id && !document.hidden)) {
         Sound.play(); toast(`${title}: ${(m.text || '').slice(0, 80)}`);
-        if (window.Notification && Notification.permission === 'granted' && document.hidden) {
+        if (window.Notification && Notification.permission === 'granted' && document.hidden && !(await Push.sub())) {
           const n = new Notification(title, { body: m.text || 'Нове повідомлення', tag: m.conversation_id });
           n.onclick = () => { window.focus(); location.hash = '#/inbox/' + m.conversation_id; };
         }
@@ -374,7 +401,7 @@ PAGES.inbox = {
       <div><div class="small muted" id="snd-tl" style="margin-bottom:6px">Звук: натисніть, щоб послухати й обрати</div>
         <div class="tones" role="radiogroup" aria-labelledby="snd-tl">${Object.entries(TONES).map(([k, t]) => `<button class="s" role="radio" data-tone="${k}" aria-checked="${c.tone === k}">${esc(t.name)}</button>`).join('')}</div></div>
       <div class="pop-sep"></div>
-      <div class="small" id="snd-perm">${perm === 'granted' ? `${ic('check', 'sm')} Сповіщення на екрані увімкнено: їх видно, коли CRM згорнута.` : perm === 'denied' ? 'Сповіщення на екрані заблоковані в браузері. Дозвольте їх для цього сайту в налаштуваннях браузера (значок замка біля адреси).' : perm === 'default' ? `<button class="s" id="snd-ask">${ic('bell', 'sm')} Показувати сповіщення на екрані</button>` : 'Цей браузер не показує сповіщення на екрані.'}</div>
+      <div class="small" id="snd-perm"></div>
       <div class="small muted">Діє лише на цьому пристрої: у кожного свій звук і гучність.</div>`;
     document.body.appendChild(pop);
     const place = () => { const r = btn.getBoundingClientRect(), w = pop.offsetWidth; pop.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px'; pop.style.top = Math.min(r.bottom + 8, innerHeight - pop.offsetHeight - 8) + 'px'; };
@@ -388,7 +415,21 @@ PAGES.inbox = {
     $('#snd-vol', pop).oninput = e => { const v = +e.target.value; Sound.save({ vol: v }); $('#snd-out', pop).innerHTML = `<b>${v}%</b>`; sync(); };
     $('#snd-vol', pop).onchange = () => { if (Sound.cfg.vol) Sound.play(true); };
     $$('[data-tone]', pop).forEach(b => b.onclick = () => { Sound.save({ tone: b.dataset.tone }); $$('[data-tone]', pop).forEach(x => x.setAttribute('aria-checked', x === b)); if (Sound.muted) toast('Звук вимкнено: увімкніть його і додайте гучність', 'err'); else Sound.play(true); });
-    if ($('#snd-ask', pop)) $('#snd-ask', pop).onclick = () => N.requestPermission().then(p => { $('#snd-perm', pop).innerHTML = p === 'granted' ? `${ic('check', 'sm')} Сповіщення на екрані увімкнено.` : 'Браузер не дозволив сповіщення. Дозвольте їх для цього сайту (значок замка біля адреси).'; });
+    // пуш на цей пристрій
+    const pushBox = async () => {
+      const el = $('#snd-perm', pop); if (!el) return;
+      const st = await Push.state();
+      const iosSound = Push.ios() ? ' Якщо пуш приходить без звуку: Параметри iPhone → Сповіщення → White Flo CRM → увімкніть «Звуки» (і вимкніть режим «Без звуку» / фокусування).' : '';
+      el.innerHTML = st === 'on' ? `<div>${ic('check', 'sm')} <b>Пуш на цей пристрій увімкнено.</b> Повідомлення клієнтів приходять, навіть коли CRM закрита (із затримкою до 1 хвилини).${iosSound}</div><div class="row" style="margin-top:8px"><button class="s" id="push-test">${ic('bell', 'sm')} Перевірити</button><button class="s ghost" id="push-off">Вимкнути</button></div>`
+        : st === 'install' ? `Щоб пуш приходив на iPhone, відкрийте CRM з іконки на екрані «Додому» (Поділитися → «На початковий екран») і натисніть тут «Увімкнути пуш».`
+        : st === 'denied' ? `Сповіщення заблоковані.${Push.ios() ? ' Параметри iPhone → Сповіщення → White Flo CRM → «Дозволити сповіщення» і «Звуки».' : ' Дозвольте їх для цього сайту в налаштуваннях браузера (значок замка біля адреси).'}`
+        : st === 'unsupported' ? 'Цей браузер не підтримує пуш-сповіщення.'
+        : `<button class="p" id="push-on">${ic('bell', 'sm')} Увімкнути пуш на цьому пристрої</button><div class="muted" style="margin-top:6px">Тоді повідомлення клієнтів приходитимуть зі звуком, навіть коли CRM закрита.</div>`;
+      if ($('#push-on', pop)) $('#push-on', pop).onclick = async e => { e.target.disabled = true; try { const r = await Push.enable(); toast(r === 'on' ? 'Пуш увімкнено' : 'Сповіщення не дозволено', r === 'on' ? '' : 'err'); } catch (er) { toast(er.message || 'Не вдалося увімкнути пуш', 'err'); } pushBox(); };
+      if ($('#push-off', pop)) $('#push-off', pop).onclick = async () => { await Push.disable(); toast('Пуш на цьому пристрої вимкнено'); pushBox(); };
+      if ($('#push-test', pop)) $('#push-test', pop).onclick = async () => { const r = await navigator.serviceWorker.ready; r.showNotification('White Flo CRM', { body: 'Так виглядатиме сповіщення про нове повідомлення', tag: 'crm-test', icon: 'icon-192.png', silent: false }); };
+    };
+    pushBox();
     $('#snd-on', pop).focus();
   },
   toggleSide() { $('.inbox')?.classList.toggle('side-open'); },

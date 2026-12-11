@@ -253,6 +253,7 @@ try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () =
 App._install = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); App._install = e; });
 addEventListener('appinstalled', () => { App._install = null; toast('Застосунок встановлено'); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.open) location.href = e.data.open; });   // натиснули на пуш
 if ('serviceWorker' in navigator && location.protocol === 'https:') addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 App.installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 

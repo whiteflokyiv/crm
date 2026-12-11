@@ -2,6 +2,7 @@
 // Працює без App Review: потрібен токен системного користувача з доступом до сторінок і акаунтів Instagram.
 // Verify JWT вимкнено; виклик перевіряється заголовком x-poll-key.
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import webpush from 'npm:web-push@3.6.7';
 
 const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 const FB = 'https://graph.facebook.com/v21.0';
@@ -121,6 +122,53 @@ async function copyFloraPhotos(deadline: number, max = 10): Promise<number> {
   return done;
 }
 
+// Пуш-сповіщення: нові вхідні повідомлення клієнтів → усі пристрої співробітників, де ввімкнено пуш
+async function sendPushes(): Promise<Record<string, number>> {
+  const { data: st } = await sb.rpc('push_state');
+  let pub = st?.pub, priv = st?.priv;
+  if (!pub || !priv) {                          // перший запуск: створюємо ключі VAPID і зберігаємо в базі
+    const k = webpush.generateVAPIDKeys(); pub = k.publicKey; priv = k.privateKey;
+    await sb.rpc('push_state_set', { p_pub: pub, p_priv: priv, p_last: null });
+    const again = await sb.rpc('push_state'); pub = again.data?.pub ?? pub; priv = again.data?.priv ?? priv;
+  }
+  const now = new Date();
+  const floor = new Date(now.getTime() - 10 * 60_000);                  // старіше 10 хвилин — це історія, не пушимо
+  let since = st?.last ? new Date(st.last) : new Date(now.getTime() - 2 * 60_000);
+  if (since < floor) since = floor;
+  const { data: msgs } = await sb.from('messages').select('id,conversation_id,text,attachments,created_at')
+    .eq('direction', 'in').gt('created_at', since.toISOString()).order('created_at').limit(30);
+  if (!msgs?.length) return {};
+  const { data: subs } = await sb.from('push_subs').select('endpoint,p256dh,auth,user_id');
+  const { data: profs } = await sb.from('profiles').select('id,role,active').in('id', [...new Set((subs ?? []).map((x: any) => x.user_id))]);
+  const pm = new Map((profs ?? []).map((p: any) => [p.id, p]));
+  const live = (subs ?? []).filter((x: any) => { const p: any = pm.get(x.user_id); return p && p.active && p.role !== 'courier'; });
+  const convIds = [...new Set(msgs.map((m: any) => m.conversation_id))];
+  const { data: convs } = await sb.from('conversations').select('id,name,username,channels(name)').in('id', convIds);
+  const cmap = new Map((convs ?? []).map((c: any) => [c.id, c]));
+  webpush.setVapidDetails('mailto:crm@whiteflo.kyiv.ua', pub, priv);
+  let sent = 0, gone = 0;
+  // кілька повідомлень з однієї розмови — один пуш (останнє)
+  const last = new Map<string, any>(); for (const m of msgs) last.set(m.conversation_id, m);
+  for (const m of last.values()) {
+    const c: any = cmap.get(m.conversation_id) ?? {};
+    const n = msgs.filter((x: any) => x.conversation_id === m.conversation_id).length;
+    const att = (m.attachments ?? [])[0];
+    const body = (m.text && !/^\[.*\]$/.test(m.text) ? m.text : att ? ({ image: '📷 Фото', video: '🎬 Відео', share: '↪ Допис з Instagram', story_reply: '↩ Відповідь на вашу історію', story_mention: '@ Згадка в історії' } as any)[att.type] ?? m.text ?? 'Нове повідомлення' : m.text || 'Нове повідомлення');
+    const payload = JSON.stringify({ title: `${c.name || c.username || 'Клієнт'} · ${c.channels?.name || 'переписка'}`, body: (n > 1 ? `(${n}) ` : '') + String(body).slice(0, 180), tag: m.conversation_id, url: './#/inbox/' + m.conversation_id });
+    for (const x of live) {
+      try {
+        await webpush.sendNotification({ endpoint: x.endpoint, keys: { p256dh: x.p256dh, auth: x.auth } }, payload, { TTL: 3600, urgency: 'high' });
+        sent++; await sb.from('push_subs').update({ last_ok: new Date().toISOString(), fails: 0 }).eq('endpoint', x.endpoint);
+      } catch (e: any) {
+        if (e?.statusCode === 404 || e?.statusCode === 410) { await sb.from('push_subs').delete().eq('endpoint', x.endpoint); gone++; }
+        else await sb.from('push_subs').update({ fails: 1 }).eq('endpoint', x.endpoint);
+      }
+    }
+  }
+  await sb.rpc('push_state_set', { p_pub: null, p_priv: null, p_last: msgs[msgs.length - 1].created_at });
+  return { push_sent: sent, push_gone: gone };
+}
+
 async function pollChannel(ch: any, sec: any) {
   const x = sec.extra ?? {};
   const fbMode = x.mode === 'fb';
@@ -199,6 +247,7 @@ Deno.serve(async (req) => {
     if (!sec?.token) continue;
     try { res[ch.name] = await pollChannel(ch, sec); } catch (e) { res[ch.name] = (e as Error).message; }
   }
+  try { Object.assign(res, await sendPushes()); } catch (e) { res['push_error'] = (e as Error).message; }
   try { const n = await copyFloraPhotos(t0 + 30_000, 20); if (n) res['photos_copied'] = n; } catch (e) { res['photos_error'] = (e as Error).message; }
   return new Response(JSON.stringify(res), { headers: { 'content-type': 'application/json' } });
 });
