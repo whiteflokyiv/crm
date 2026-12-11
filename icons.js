@@ -10,8 +10,7 @@ function brandMark(size) {
   const p = [0, 60, 120, 180, 240, 300].map(a => '<ellipse cx="16" cy="8.2" rx="3.6" ry="6" transform="rotate(' + a + ' 16 16)"/>').join('');
   return '<svg class="mark" width="' + (size || 28) + '" height="' + (size || 28) + '" viewBox="0 0 32 32" aria-hidden="true"><g fill="currentColor" opacity=".92">' + p + '</g><circle cx="16" cy="16" r="3.1" fill="var(--mark-dot, #fff)"/></svg>';
 }
-// заглушка для товару без фото: наша квітка з ніжних напівпрозорих пелюсток на білому тлі (власний малюнок)
+// заглушка для товару без фото: наш логотип (та сама квітка, що біля назви White Flo) рівно по центру білої плитки
 function noPhoto(cls) {
-  const ring = (a, rx, ry, cy) => [0, 60, 120, 180, 240, 300].map(d => '<ellipse cx="16" cy="' + cy + '" rx="' + rx + '" ry="' + ry + '" transform="rotate(' + (d + a) + ' 16 16)"/>').join('');
-  return '<span class="nophoto' + (cls ? ' ' + cls : '') + '" aria-hidden="true"><svg viewBox="0 0 32 32"><g fill="#F3A9C6" fill-opacity=".55">' + ring(0, 3.7, 6.1, 8.6) + '</g><g fill="#C9B4EA" fill-opacity=".6">' + ring(30, 2.6, 4.4, 10.6) + '</g><circle cx="16" cy="16" r="2.5" fill="#fff"/><circle cx="16" cy="16" r="1.15" fill="#F6C453"/></svg></span>';
+  return '<span class="nophoto' + (cls ? ' ' + cls : '') + '" aria-hidden="true">' + brandMark(cls === 'big' ? 56 : 26) + '</span>';
 }

@@ -255,6 +255,30 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); App._install 
 addEventListener('appinstalled', () => { App._install = null; toast('Застосунок встановлено'); });
 if ('serviceWorker' in navigator && location.protocol === 'https:') addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 App.installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+/* ---------- оновлення: відкрита сторінка сама помічає, що на сайті вже новіша версія, і пропонує оновитись ---------- */
+const Ver = {
+  cur: +((((document.querySelector('script[src*="app.js?v="]') || {}).src || '').match(/v=(\d+)/) || [])[1] || 0),
+  last: 0, shown: false,
+  async check() {
+    if (Ver.shown || !Ver.cur || document.hidden || Date.now() - Ver.last < 60000) return;
+    Ver.last = Date.now();
+    try {
+      const r = await fetch('index.html', { cache: 'no-store' }); if (!r.ok) return;
+      const v = +(((await r.text()).match(/app\.js\?v=(\d+)/) || [])[1] || 0);
+      if (v > Ver.cur) Ver.offer();
+    } catch { /* немає мережі — перевіримо наступного разу */ }
+  },
+  offer() {
+    Ver.shown = true;
+    const b = document.createElement('div'); b.className = 'upd'; b.setAttribute('role', 'status');
+    b.innerHTML = '<span>Вийшло оновлення CRM</span><button class="p" type="button">Оновити</button>';
+    b.querySelector('button').onclick = () => location.reload();
+    document.body.appendChild(b);
+  },
+};
+document.addEventListener('visibilitychange', () => Ver.check());
+setInterval(() => Ver.check(), 5 * 60000);
 App.installBox = () => {
   const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1), android = /Android/.test(ua);
   const inApp = /Telegram|Instagram|FBAN|FBAV|Viber|Line\//i.test(ua) || (ios && !/Safari/.test(ua));
