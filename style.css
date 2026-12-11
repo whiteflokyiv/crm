@@ -152,12 +152,15 @@ tr.click{cursor:pointer} tr.click:hover>td{background:var(--hover)}
 .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .tag{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:550;line-height:1.5;background:var(--green-soft);color:var(--green);white-space:nowrap}
 .tag.w{background:var(--amber-soft);color:var(--amber)} .tag.e{background:var(--red-soft);color:var(--red)} .tag.g{background:var(--chip);color:var(--chip-ink)} .tag.r{background:var(--rose-soft);color:var(--rose-ink)}
+.tag.stk{font-size:13px;font-weight:650;color:var(--green-ink)} .tag.stk.w{color:var(--amber-ink)}
+html[data-theme=dark] .tag:not(.w):not(.e):not(.g):not(.r){color:var(--green-ink)}
 .tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:16px;overflow-x:auto;scrollbar-width:none}
 .tabs button{border:0;border-bottom:2px solid transparent;border-radius:8px 8px 0 0;background:none;padding:0 13px;min-height:40px;color:var(--muted);font-weight:500}
 .tabs button:hover{background:var(--line-2);color:var(--ink)}
 .tabs button.on{border-bottom-color:var(--sel-ink);color:var(--sel-ink);font-weight:650}
 .chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
 .chips button{border-radius:999px;min-height:32px;padding:0 13px;font-size:13.5px}
+.chips.wrap{flex-wrap:wrap;overflow:visible}
 .chips button.on{background:var(--sel);border-color:var(--sel);color:var(--on-sel)}
 .empty{color:var(--muted);text-align:center;padding:34px 16px}
 .empty .ic{width:30px;height:30px;display:block;margin:0 auto 8px;opacity:.55}

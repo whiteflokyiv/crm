@@ -9,12 +9,16 @@ PAGES.finance = {
     await this[this.tab]($('#fb', el));
   },
   async sales(box) {
-    const rows = await qAll(() => sb.from('sales').select('*, clients(name,phone), sale_items(name,qty,price)').eq('shop_id', S.shop).gte('created_at', dayStart(this.from)).lt('created_at', dayStart(addDays(this.to, 1))).order('created_at', { ascending: false }), 4000);
+    const rows = await qAll(() => sb.from('sales').select('*, clients(name,phone), sale_items(name,qty,price)').eq('shop_id', S.shop).gte('created_at', dayStart(this.from)).lt('created_at', dayStart(addDays(this.to, 1))).order('created_at', { ascending: false }).order('id'), 4000);
     const ok = rows.filter(r => r.status === 'completed');
-    const rev = ok.reduce((a, r) => a + +r.total, 0), gross = ok.reduce((a, r) => a + r.total - r.cost_total, 0);
-    box.innerHTML = `<div class="grid g4"><div class="card kpi"><div class="v">${money(rev)}</div><div class="l">Виручка</div></div><div class="card kpi"><div class="v">${ok.length}</div><div class="l">Чеків, середній ${money(ok.length ? rev / ok.length : 0)}</div></div>
+    let rev = ok.reduce((a, r) => a + +r.total, 0), gross = ok.reduce((a, r) => a + r.total - r.cost_total, 0), checks = ok.length;
+    if (rows.length >= 4000) {     // список довший за 4000 рядків: показуємо останні, а підсумки бере база за весь обраний період
+      const r = await q(sb.rpc('report', { p_from: this.from, p_to: this.to, p_shop: S.shop }));
+      rev = +r.revenue; gross = r.revenue - r.cost; checks = +r.checks;
+    }
+    box.innerHTML = `<div class="grid g4"><div class="card kpi"><div class="v">${money(rev)}</div><div class="l">Виручка</div></div><div class="card kpi"><div class="v">${checks}</div><div class="l">Чеків, середній ${money(checks ? rev / checks : 0)}</div></div>
       <div class="card kpi"><div class="v">${money(gross)}</div><div class="l">Валовий прибуток${rev ? ` (${Math.round(100 * gross / rev)}%)` : ''}</div></div></div>
-      ${rows.length >= 4000 ? '<div class="note" style="margin-top:10px">Показано перші 4000 продажів — звузьте період, щоб побачити решту.</div>' : ''}
+      ${rows.length >= 4000 ? '<div class="note" style="margin-top:10px">У списку нижче — останні 4000 продажів за період. Підсумки вгорі пораховано за весь період повністю.</div>' : ''}
       ${rows.length ? `<div class="card tw" style="margin-top:12px"><table><tr><th>№</th><th>Час</th><th>Позиції</th><th>Клієнт і канал</th><th>Оплата</th><th>Хто</th><th class="num">Сума</th><th></th></tr>
       ${rows.map(s => `<tr style="${s.status === 'refunded' ? 'opacity:.55' : ''}"><td><b>${s.number}</b>${s.external_ref ? `<div class="small muted">${esc(s.external_ref)}</div>` : ''}</td><td class="small" style="white-space:nowrap">${dt(s.created_at)}</td><td class="small">${s.sale_items.map(i => `${esc(i.name)} × ${qtyf(i.qty)}`).join(', ')}</td>
         <td class="small">${esc(s.clients?.name || '')}<div class="muted">${esc(s.brand || chanLabel(s.channel))}</div></td><td>${PAY[s.payment_method] || esc(s.payment_method)}</td><td class="small">${esc(staffName(s.created_by) || (s.labels || []).filter(l => !/white|broom|second|листівк|фото|попередити/i.test(l)).join(', '))}</td>
@@ -24,8 +28,8 @@ PAGES.finance = {
   async refund(id) { if (!(await confirmBox('Оформити повернення? Товар повернеться на склад, бонуси скоригуються.', { ok: 'Оформити повернення', danger: true }))) return; await q(sb.rpc('refund_sale', { p_id: id })); toast('Повернення оформлено'); route(); },
   async cash(box) {
     const [pays, exps] = await Promise.all([
-      qAll(() => sb.from('payments').select('*').eq('shop_id', S.shop).gte('created_at', dayStart(this.from)).lt('created_at', dayStart(addDays(this.to, 1))).order('created_at')),
-      qAll(() => sb.from('expenses').select('*').eq('shop_id', S.shop).gte('date', this.from).lte('date', this.to).order('date')),
+      qAll(() => sb.from('payments').select('*').eq('shop_id', S.shop).gte('created_at', dayStart(this.from)).lt('created_at', dayStart(addDays(this.to, 1))).order('created_at').order('id')),
+      qAll(() => sb.from('expenses').select('*').eq('shop_id', S.shop).gte('date', this.from).lte('date', this.to).order('date').order('id')),
     ]);
     const fees = pays.reduce((a, p) => a + (+p.fee || 0), 0);
     const byM = {}; pays.forEach(p => byM[p.method] = (byM[p.method] || 0) + +p.amount);
@@ -39,7 +43,7 @@ PAGES.finance = {
   },
   async expenses(box) {
     const [rows, cats] = await Promise.all([
-      q(sb.from('expenses').select('*').eq('shop_id', S.shop).gte('date', this.from).lte('date', this.to).order('date', { ascending: false })),
+      qAll(() => sb.from('expenses').select('*').eq('shop_id', S.shop).gte('date', this.from).lte('date', this.to).order('date', { ascending: false }).order('id')),
       q(sb.from('expense_categories').select('*').order('name')),
     ]);
     const isPo = e => cats.find(c => c.id === e.category_id)?.is_payout;
@@ -82,8 +86,20 @@ function periodPicker(ctx) {
   const set = (f, to) => `${ctx}.from='${f}';${ctx}.to='${to}';route()`;
   const mStart = t.slice(0, 8) + '01';
   const pm = new Date(t.slice(0, 4), +t.slice(5, 7) - 2, 1); const pmS = localDate(pm); const pmE = addDays(mStart, -1);
+  const chip = (label, f, to) => `<button class="${o.from === f && o.to === to ? 'on' : ''}" onclick="${set(f, to)}">${label}</button>`;
+  const all = S.firstDay && o.from === S.firstDay && o.to === t;
   return `<input type="date" value="${o.from}" onchange="${ctx}.from=this.value;route()"> — <input type="date" value="${o.to}" onchange="${ctx}.to=this.value;route()">
-    <div class="chips"><button onclick="${set(t, t)}">Сьогодні</button><button onclick="${set(addDays(t, -1), addDays(t, -1))}">Вчора</button><button onclick="${set(addDays(t, -6), t)}">7 днів</button><button onclick="${set(mStart, t)}">Цей місяць</button><button onclick="${set(pmS, pmE)}">Минулий місяць</button></div>`;
+    <div class="chips wrap">${chip('Сьогодні', t, t)}${chip('Вчора', addDays(t, -1), addDays(t, -1))}${chip('7 днів', addDays(t, -6), t)}${chip('Цей місяць', mStart, t)}${chip('Минулий місяць', pmS, pmE)}<button class="${all ? 'on' : ''}" onclick="periodAll('${ctx}')" title="Від найпершого запису в CRM до сьогодні">Весь період</button></div>`;
+}
+// «Весь період»: від найпершого запису в базі (продаж, оплата чи витрата) до сьогодні
+async function periodAll(ctx) {
+  const o = PAGES[ctx.split('.')[1]];
+  if (!S.firstDay) {
+    const first = (tbl, col) => sb.from(tbl).select(col).order(col).limit(1).then(r => r.data?.[0]?.[col]);
+    const [a, b, c] = await Promise.all([first('sales', 'created_at'), first('payments', 'created_at'), first('expenses', 'date')]);
+    S.firstDay = [a && localDate(new Date(a)), b && localDate(new Date(b)), c].filter(Boolean).sort()[0] || localDate();
+  }
+  o.from = S.firstDay; o.to = localDate(); route();
 }
 
 /* ===== Аналітика ===== */
