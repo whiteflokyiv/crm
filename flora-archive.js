@@ -221,7 +221,19 @@
       try { log('Сторінка ' + p); if (!(await goPage(p))) { fail('page ' + p, 'не відкрилась'); continue; }
         if (rangeBtn()) { await setRange(RANGE); await sleep(1500); }
         let ledger = null;
-        if (p === '/stock-ledger') { ledger = []; for (let i = 0; i < 400; i++) { ledger.push(...trs().map(tr => [...tr.querySelectorAll('td')].map(td => clean(td.innerText)))); const more = [...mainEl().querySelectorAll('button')].find(b => /load more|show more|більше|next/i.test(b.innerText) && !b.disabled); const [, nx] = navBtns(); const btn = nx && !nx.disabled ? nx : more; if (!btn) break; const s = sig(); btn.click(); if (!(await waitChange(s))) break; } }
+        if (p === '/stock-ledger') {   // історія руху: або сторінки з кнопкою «далі», або стрічка, що довантажується
+          const rowsNow = () => trs().map(tr => [...tr.querySelectorAll('td')].map(td => clean(td.innerText)));
+          ledger = [];
+          for (let i = 0; i < 600; i++) {
+            const [, nx] = navBtns();
+            if (nx) { ledger.push(...rowsNow()); if (nx.disabled) break; const s = sig(); nx.click(); if (!(await waitChange(s))) break; continue; }
+            const more = [...mainEl().querySelectorAll('button')].filter(outPop).find(b => /load more|show more|більше/i.test(b.innerText) && !b.disabled);
+            const n0 = trs().length;
+            if (more) more.click(); else { const last = trs().pop(); if (last) last.scrollIntoView(); window.scrollTo(0, document.body.scrollHeight); (mainEl().scrollTo || (() => {})).call(mainEl(), 0, 1e9); }
+            let grown = false; for (let k = 0; k < 30; k++) { await sleep(200); if (trs().length > n0) { grown = true; break; } }
+            if (!grown) { ledger = rowsNow(); break; }
+          }
+        }
         await put('page', p, { path: p, text: text(), images: imgs(), range: clean((rangeBtn() || {}).innerText || ''), heads: [...document.querySelectorAll('table thead th')].filter(outPop).map(th => clean(th.innerText)), rows: ledger || trs().map(tr => [...tr.querySelectorAll('td')].map(td => clean(td.innerText))) });
       } catch (e) { if (e.message === 'LOGIN') throw e; fail('page ' + p, e); }
     }
