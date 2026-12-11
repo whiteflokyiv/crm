@@ -146,7 +146,13 @@
     if (clean((rangeBtn() || {}).innerText || '') !== was) await waitChange(before, 12000);
     await settle(); return true;
   };
+  // Flora24 запам'ятовує сторінку списку (курсор «after» у своїх налаштуваннях вигляду *-query).
+  // Якщо він лишився від попереднього проходу, таблиця відкривається порожньою — скидаємо його перед читанням.
+  const resetPager = () => { for (const k of Object.keys(localStorage)) if (/-query$/.test(k)) try {
+    const v = JSON.parse(localStorage.getItem(k)); if (v && v.query && ('after' in v.query || 'before' in v.query)) { delete v.query.after; delete v.query.before; localStorage.setItem(k, JSON.stringify(v)); } } catch (e) {} };
   const list = async (path, nounRe, mapRow, opts = {}) => {
+    resetPager();
+    if (location.pathname === path) await go('/dashboard', /./);      // щоб сторінка перечитала скинутий стан
     if (!(await go(path, nounRe))) throw new Error('сторінка ' + path + ' не відкрилась');
     if (RANGE) await setRange(RANGE);
     await setPageSize(100); await firstPage(); await settle();
