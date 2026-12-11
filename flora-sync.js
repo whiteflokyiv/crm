@@ -69,7 +69,9 @@
   const footInfo = () => { const m = mainEl().innerText.match(/Showing:\s*([\d,]+)\s*of\s*([\d,]+)\s*([^\n]*)/); return m ? { shown: en(m[1]), total: en(m[2]), noun: clean(m[3]) } : null; };
   const pager = () => { const els = [...document.querySelectorAll('div')].filter(d => /^Showing:/.test((d.innerText || '').trim()) && d.querySelector('button[role=combobox]')); els.sort((a, b) => a.innerText.length - b.innerText.length); return els[0] || null; };
   const navBtns = () => { const f = pager(); return f ? [...f.querySelectorAll('button')].filter(b => b.getAttribute('role') !== 'combobox') : []; };
-  const trs = () => [...document.querySelectorAll('table tbody tr')];
+  // таблиця самої сторінки (без календаря з відкритого меню вибору періоду, який теж є таблицею)
+  const outPop = el => !el.closest('[data-radix-popper-content-wrapper], [role=dialog]');
+  const trs = () => [...document.querySelectorAll('table tbody tr')].filter(outPop);
   const sig = () => { const t = trs(); return t.length + '|' + clean(t[0] && t[0].innerText).slice(0, 120) + '|' + clean(t[t.length - 1] && t[t.length - 1].innerText).slice(0, 120); };
   const key = (el, k) => { el.dispatchEvent(new KeyboardEvent('keydown', { key: k, code: k, bubbles: true, cancelable: true })); el.dispatchEvent(new KeyboardEvent('keyup', { key: k, code: k, bubbles: true })); };
   const settle = async (ms = 6000) => { // чекаємо, поки таблиця перестане змінюватись
@@ -112,7 +114,7 @@
     return true;
   };
   const firstPage = async () => { for (let i = 0; i < 80; i++) { const [prev] = navBtns(); if (!prev || prev.disabled) return; const s = sig(); prev.click(); if (!(await waitChange(s))) return; } };
-  const heads = () => [...document.querySelectorAll('table thead th')].map(th => clean(th.innerText));
+  const heads = () => [...document.querySelectorAll('table thead th')].filter(outPop).map(th => clean(th.innerText));
   // читає всі сторінки списку; mapRow(tds, tr, H) → рядок або null
   const readAll = async (mapRow, { uniq, maxPages = 60 } = {}) => {
     const out = [], seen = new Set();
@@ -152,9 +154,8 @@
     const v = JSON.parse(localStorage.getItem(k)); if (v && v.query && ('after' in v.query || 'before' in v.query)) { delete v.query.after; delete v.query.before; localStorage.setItem(k, JSON.stringify(v)); } } catch (e) {} };
   const list = async (path, nounRe, mapRow, opts = {}) => {
     resetPager();
-    if (location.pathname === path) await go('/dashboard', /./);      // щоб сторінка перечитала скинутий стан
     if (!(await go(path, nounRe))) throw new Error('сторінка ' + path + ' не відкрилась');
-    if (RANGE) await setRange(RANGE);
+    if (RANGE) { await firstPage(); await setRange(RANGE); }
     await setPageSize(100); await firstPage(); await settle();
     const rows = await readAll(mapRow, opts);
     const f = footInfo() || {};
