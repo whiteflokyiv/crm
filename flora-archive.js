@@ -205,8 +205,8 @@
   const DETAIL = ['/marketing/customers', '/marketing/discounts', '/marketing/bonus-groups', '/marketing/loyalty-programs', '/compositions',
     '/suppliers', '/inventory-checks', '/inventory-transfers', '/shifts', '/finances/finaccounts', '/product-price-reductions', '/manufacture'];
   // сторінки без таблиць або зі звітами: зберігаємо текст (без налаштувань оплати й інтеграцій, де можуть бути ключі)
-  const PAGES = ['/finances/cash-registers', '/finances/payroll', '/marketing/events', '/categories', '/recipes', '/site/categories', '/site/settings',
-    '/work-schedule', '/tasks', '/stock-ledger', '/statistics/general', '/statistics/top-products', '/statistics/top-customers', '/statistics/top-waste',
+  const PAGES = ['/finances/cash-registers', '/finances/payroll', '/marketing/events', '/categories', '/compositions', '/recipes', '/site/categories', '/site/settings/general',
+    '/work-schedule', '/tasks', '/statistics/general', '/statistics/top-products', '/statistics/top-customers', '/statistics/top-waste',
     '/statistics/participants', '/statistics/pnl', '/statistics/abc', '/settings/company', '/orders/assembly-plan'];
 
   async function run(opts) {
