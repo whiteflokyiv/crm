@@ -130,8 +130,25 @@
     }
     return out;
   };
+  // Період списку: за замовчуванням той, що Flora24 показує сама (зазвичай місяць).
+  // opts.range у __floraSyncStart — назва готового періоду Flora24, напр. 'Current Year' (для повного довантаження історії).
+  let RANGE = null;
+  const rangeBtn = () => [...mainEl().querySelectorAll('button')].find(b => /\d{4}\s*-\s*[A-Z]/.test(clean(b.innerText)));
+  const setRange = async label => {
+    const btn = rangeBtn(); if (!btn) return false;
+    const before = sig(), was = clean(btn.innerText);
+    btn.click();
+    let opt = null;
+    for (let i = 0; i < 25 && !opt; i++) { await sleep(120); opt = [...document.querySelectorAll('[data-radix-popper-content-wrapper] button, [role=dialog] button')].find(b => clean(b.innerText) === label); }
+    if (!opt) { key(document.activeElement || document.body, 'Escape'); fail('range', 'не знайдено період «' + label + '»'); return false; }
+    opt.click(); await sleep(300);
+    if (document.querySelector('[data-radix-popper-content-wrapper]')) { key(document.activeElement || document.body, 'Escape'); await sleep(200); }
+    if (clean((rangeBtn() || {}).innerText || '') !== was) await waitChange(before, 12000);
+    await settle(); return true;
+  };
   const list = async (path, nounRe, mapRow, opts = {}) => {
     if (!(await go(path, nounRe))) throw new Error('сторінка ' + path + ' не відкрилась');
+    if (RANGE) await setRange(RANGE);
     await setPageSize(100); await firstPage(); await settle();
     const rows = await readAll(mapRow, opts);
     const f = footInfo() || {};
@@ -230,6 +247,7 @@
   async function run(keyStr, opts) {
     const maxDetails = opts.maxDetails == null ? 40 : opts.maxDetails;
     const maxDocs = opts.maxDocs == null ? 12 : opts.maxDocs;
+    RANGE = opts.range || null;
     const only = opts.only || null;                       // напр. ['orders','stock'] — лише ці розділи
     const want = k => !only || only.includes(k);
     const P = { v: 2, at: new Date().toISOString(), errors: S.errors };
