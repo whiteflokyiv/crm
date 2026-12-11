@@ -98,6 +98,26 @@ async function copyFloraPhotos(deadline: number, max = 10): Promise<number> {
       } catch { /* спробуємо наступного разу */ }
     }
   }
+  // фото з архіву Flora24 (замовлення, картки): копіюємо в CRM, доки Flora24 ще доступна
+  if (done < max && Date.now() < deadline) {
+    const { data: rows } = await sb.from('flora_archive_files').select('src').is('url', null).lt('tries', 5).limit(max - done);
+    for (const r of rows ?? []) {
+      if (Date.now() > deadline) break;
+      try {
+        const res = await fetch(r.src);
+        if (!res.ok) { await sb.from('flora_archive_files').update({ tries: 99, note: 'HTTP ' + res.status }).eq('src', r.src); await res.body?.cancel(); continue; }
+        const ct = (res.headers.get('content-type') ?? 'image/jpeg').split(';')[0];
+        const buf = new Uint8Array(await res.arrayBuffer());
+        if (!/^image\//.test(ct) || buf.length < 200 || buf.length > 20_000_000) { await sb.from('flora_archive_files').update({ tries: 99, note: 'не картинка' }).eq('src', r.src); continue; }
+        const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(r.src)))].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 24);
+        const path = `flora-archive/${hash}.${ct.includes('png') ? 'png' : ct.includes('webp') ? 'webp' : 'jpg'}`;
+        const up = await sb.storage.from('photos').upload(path, buf, { contentType: ct, upsert: true, cacheControl: '31536000' });
+        if (up.error) { await sb.rpc('flora_archive_file_try', { p_src: r.src }); continue; }
+        await sb.from('flora_archive_files').update({ url: sb.storage.from('photos').getPublicUrl(path).data.publicUrl, bytes: buf.length }).eq('src', r.src);
+        done++;
+      } catch { await sb.rpc('flora_archive_file_try', { p_src: r.src }); }
+    }
+  }
   return done;
 }
 
@@ -179,6 +199,6 @@ Deno.serve(async (req) => {
     if (!sec?.token) continue;
     try { res[ch.name] = await pollChannel(ch, sec); } catch (e) { res[ch.name] = (e as Error).message; }
   }
-  try { const n = await copyFloraPhotos(t0 + 30_000); if (n) res['photos_copied'] = n; } catch (e) { res['photos_error'] = (e as Error).message; }
+  try { const n = await copyFloraPhotos(t0 + 30_000, 20); if (n) res['photos_copied'] = n; } catch (e) { res['photos_error'] = (e as Error).message; }
   return new Response(JSON.stringify(res), { headers: { 'content-type': 'application/json' } });
 });

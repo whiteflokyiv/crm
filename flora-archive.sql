@@ -39,3 +39,28 @@ begin
 end $$;
 revoke all on function flora_archive_put(text, jsonb) from public;
 grant execute on function flora_archive_put(text, jsonb) to anon, authenticated;
+
+-- фото з архіву (storage.flora24.online): список, який по черзі копіює функція inbox-poll у сховище CRM (photos/flora-archive/…)
+create table if not exists flora_archive_files (
+  src text primary key,                -- адреса у Flora24
+  url text,                            -- копія в CRM (порожньо — ще не скопійовано)
+  bytes int, tries int not null default 0, note text,
+  at timestamptz not null default now()
+);
+alter table flora_archive_files enable row level security;
+drop policy if exists manager_read on flora_archive_files;
+create policy manager_read on flora_archive_files for select to authenticated using (is_manager());
+create or replace function flora_archive_file_try(p_src text) returns void language sql security definer set search_path = public as $$
+  update flora_archive_files set tries = tries + 1 where src = p_src $$;
+revoke all on function flora_archive_file_try(text) from public, anon, authenticated;
+-- заповнити список усіма фото з архіву (можна запускати повторно)
+create or replace function flora_archive_files_fill() returns int language sql security definer set search_path = public as $$
+  with u as (
+    select distinct x as src from flora_archive, jsonb_array_elements_text(coalesce(data->'images', '[]')) x where x ~ '^https://storage\.flora24\.online/'
+  ), ins as (
+    insert into flora_archive_files (src, url)
+    select u.src, (select photo_url from products where photo_src = u.src and photo_url like '%supabase.co/%' union all select photo_url from bouquets where photo_src = u.src and photo_url like '%supabase.co/%' limit 1)
+    from u on conflict (src) do nothing returning 1)
+  select count(*)::int from ins $$;
+revoke all on function flora_archive_files_fill() from public, anon, authenticated;
+grant execute on function flora_archive_file_try(text) to service_role;
