@@ -29,6 +29,9 @@ create table if not exists private.backups (
   kb integer,
   data jsonb not null
 );
+-- схема private з браузера недоступна взагалі; це другий замок на випадок, якщо доступ до схеми колись відкриють
+alter table private.backups enable row level security;
+revoke all on private.backups from anon, authenticated;
 insert into private.app_secrets (key, value) values ('backup', encode(gen_random_bytes(32), 'hex')) on conflict (key) do nothing;
 
 -- збирає копію (ключ не перевіряє: викликається лише зсередини бази)

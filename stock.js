@@ -128,31 +128,47 @@ PAGES.stock = {
 };
 
 /* ===== Товари ===== */
+// Групи товарів: швидкопсувне (квіти й фрукти) окремо від того, що не псується
+const PGROUPS = [['fresh', 'Квіти та фрукти', 'швидкопсувне'], ['pack', 'Пакування', 'аквабокси, коробки, папір, стрічки'], ['other', 'Інше, що не псується', 'декор, листівки, подарунки, вазони'], ['service', 'Послуги', '']];
+function pgroup(p) {
+  if (p.kind === 'service') return 'service';
+  const cat = (S.cats.find(c => c.id === p.category_id)?.name || '').toLowerCase();
+  if (p.kind === 'flower' || /фрукт|ягод/.test(cat)) return 'fresh';
+  return p.kind === 'packaging' ? 'pack' : 'other';
+}
 PAGES.products = {
-  search: '', cat: '', all: false, st: {},
+  search: '', cat: '', all: false, st: {}, grp: '',
   async render(el) {
     await App.reloadProducts();
     const rows = await q(sb.from('stock').select('product_id,qty').eq('shop_id', S.shop));
     this.st = Object.fromEntries(rows.map(r => [r.product_id, +r.qty]));
     el.innerHTML = `<div class="page-head"><h1>Товари та послуги</h1><button class="p" onclick="PAGES.products.edit()">${ic('plus', 'sm')} Товар</button></div>
       <div class="row"><input class="sp" type="search" placeholder="Пошук: назва або артикул…" value="${esc(this.search)}" oninput="PAGES.products.search=this.value;PAGES.products.draw()"><select aria-label="Категорія" onchange="PAGES.products.cat=this.value;PAGES.products.draw()">${opt(S.cats, this.cat, 'name', 'Усі категорії')}</select></div>
+      <div id="plg" class="chips wrap" style="margin-top:10px"></div>
       <div id="plf" class="row" style="margin-top:10px;min-height:32px"></div><div id="pl" style="margin-top:8px"></div>`;
     this.draw();
   },
   draw() {
     const s = this.search.toLowerCase(), st = this.st;
-    const found = S.products.filter(p => (!this.cat || p.category_id === this.cat) && (!s || p.name.toLowerCase().includes(s) || (p.sku || '').toLowerCase().includes(s)));
+    const base = S.products.filter(p => (!this.cat || p.category_id === this.cat) && (!s || p.name.toLowerCase().includes(s) || (p.sku || '').toLowerCase().includes(s)));
+    const found = this.grp ? base.filter(p => pgroup(p) === this.grp) : base;
     const has = p => p.kind === 'service' || (st[p.id] || 0) > 0;          // послуги залишку не мають — їх показуємо завжди
     const inStock = found.filter(has), hidden = found.length - inStock.length;
     const list = this.all || s ? found : inStock;                          // пошук знаходить усе, навіть те, чого зараз немає
+    const vis = p => this.all || s || has(p);
+    $('#plg').innerHTML = `<button class="${this.grp ? '' : 'on'}" onclick="PAGES.products.grp='';PAGES.products.draw()">Усе <span class="cnt">${base.filter(vis).length}</span></button>` +
+      PGROUPS.map(([k, name]) => { const n = base.filter(p => pgroup(p) === k && vis(p)).length; return n || this.grp === k ? `<button class="${this.grp === k ? 'on' : ''}" onclick="PAGES.products.grp='${k}';PAGES.products.draw()">${name} <span class="cnt">${n}</span></button>` : ''; }).join('');
     $('#plf').innerHTML = s ? `<span class="small muted">Знайдено: ${found.length}. Пошук показує й те, чого немає на залишку.</span>`
       : this.all ? `<button class="s" onclick="PAGES.products.all=false;PAGES.products.draw()">${ic('filter', 'sm')} Показувати лише те, що є на залишку</button><span class="small muted">Показано всі: ${found.length}</span>`
       : `<span class="tag stk">На залишку${S.shops.length > 1 ? ' у «' + esc(shopName(S.shop)) + '»' : ''}: ${inStock.length}</span>${hidden ? `<button class="s" onclick="PAGES.products.all=true;PAGES.products.draw()">${ic('eye', 'sm')} Показати всі: ще ${hidden} без залишку</button>` : ''}`;
     const left = p => { if (p.kind === 'service') return '<span class="small muted">послуга</span>';
       const q = st[p.id] || 0, u = esc(p.unit || '');
       return q > 0 ? `<span class="tag stk ${q < (+p.min_stock || 0) ? 'w' : ''}" ${q < (+p.min_stock || 0) ? 'title="Менше за мінімальний залишок"' : ''}>${qtyf(q)} ${u}</span>` : q < 0 ? `<span class="tag e">${qtyf(q)} ${u}</span>` : '<span class="tag g">немає</span>'; };
-    $('#pl').innerHTML = list.length ? `<div class="card tw"><table><tr><th></th><th>Назва</th><th>Залишок</th><th>Категорія</th><th class="num">Собівартість</th><th class="num">Ціна</th><th class="num">Націнка</th><th>Вітрина</th></tr>
-      ${list.map(p => `<tr class="click" onclick="PAGES.products.edit('${p.id}')" style="${p.is_active ? '' : 'opacity:.5'}"><td>${p.photo_url ? `<img class="thumb" src="${esc(p.photo_url)}" alt="" loading="lazy">` : noPhoto('thumb')}</td><td>${esc(p.name)}<div class="small muted">${esc(p.sku || '')} ${KIND[p.kind]}</div></td><td>${left(p)}</td><td>${esc(S.cats.find(c => c.id === p.category_id)?.name || '')}</td><td class="num">${money(p.cost_price)}</td><td class="num">${money(p.sale_price)}</td><td class="num">${+p.cost_price ? Math.round((p.sale_price / p.cost_price - 1) * 100) + '%' : '—'}</td><td>${p.show_in_store ? ic('check', 'sm') : ''}</td></tr>`).join('')}</table></div>`
+    const row = p => `<tr class="click" onclick="PAGES.products.edit('${p.id}')" style="${p.is_active ? '' : 'opacity:.5'}"><td>${p.photo_url ? `<img class="thumb" src="${esc(p.photo_url)}" alt="" loading="lazy">` : noPhoto('thumb')}</td><td>${esc(p.name)}<div class="small muted">${esc(p.sku || '')} ${KIND[p.kind]}</div></td><td>${left(p)}</td><td>${esc(S.cats.find(c => c.id === p.category_id)?.name || '')}</td><td class="num">${money(p.cost_price)}</td><td class="num">${money(p.sale_price)}</td><td class="num">${+p.cost_price ? Math.round((p.sale_price / p.cost_price - 1) * 100) + '%' : '—'}</td><td>${p.show_in_store ? ic('check', 'sm') : ''}</td></tr>`;
+    const head = '<tr><th></th><th>Назва</th><th>Залишок</th><th>Категорія</th><th class="num">Собівартість</th><th class="num">Ціна</th><th class="num">Націнка</th><th>Вітрина</th></tr>';
+    $('#pl').innerHTML = list.length
+      ? PGROUPS.map(([k, name, hint]) => { const part = list.filter(p => pgroup(p) === k); if (!part.length) return '';
+          return `<h3 class="pgh">${name} <span class="muted">${part.length}</span>${hint ? `<small class="muted">${hint}</small>` : ''}</h3><div class="card tw"><table>${head}${part.map(row).join('')}</table></div>`; }).join('')
       : `<div class="card empty">${s ? 'Нічого не знайдено.' : hidden ? 'На залишку зараз нічого немає — натисніть «Показати всі» вище.' : 'Товарів ще немає.'}</div>`;
   },
   edit(id, after) {

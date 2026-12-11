@@ -11,13 +11,13 @@ PAGES.finance = {
   async sales(box) {
     const rows = await qAll(() => sb.from('sales').select('*, clients(name,phone), sale_items(name,qty,price)').eq('shop_id', S.shop).gte('created_at', dayStart(this.from)).lt('created_at', dayStart(addDays(this.to, 1))).order('created_at', { ascending: false }).order('id'), 4000);
     const ok = rows.filter(r => r.status === 'completed');
-    let rev = ok.reduce((a, r) => a + +r.total, 0), gross = ok.reduce((a, r) => a + r.total - r.cost_total, 0), checks = ok.length;
-    if (rows.length >= 4000) {     // список довший за 4000 рядків: показуємо останні, а підсумки бере база за весь обраний період
-      const r = await q(sb.rpc('report', { p_from: this.from, p_to: this.to, p_shop: S.shop }));
-      rev = +r.revenue; gross = r.revenue - r.cost; checks = +r.checks;
-    }
+    const noCost = ok.filter(r => !+r.cost_total && +r.total > 0);
+    let tot = { revenue: ok.reduce((a, r) => a + +r.total, 0), cost: ok.reduce((a, r) => a + +r.cost_total, 0), checks: ok.length, no_cost: noCost.length, no_cost_revenue: noCost.reduce((a, r) => a + +r.total, 0) };
+    if (rows.length >= 4000) tot = await q(sb.rpc('report', { p_from: this.from, p_to: this.to, p_shop: S.shop }));   // список обрізано: підсумки бере база за весь період
+    const rev = +tot.revenue, checks = +tot.checks, pf = profitOf(tot), gross = pf.gross;
     box.innerHTML = `<div class="grid g4"><div class="card kpi"><div class="v">${money(rev)}</div><div class="l">Виручка</div></div><div class="card kpi"><div class="v">${checks}</div><div class="l">Чеків, середній ${money(checks ? rev / checks : 0)}</div></div>
-      <div class="card kpi"><div class="v">${money(gross)}</div><div class="l">Валовий прибуток${rev ? ` (${Math.round(100 * gross / rev)}%)` : ''}</div></div></div>
+      <div class="card kpi"><div class="v">${gross == null ? '—' : (pf.partial ? '≈ ' : '') + money(gross)}</div><div class="l">${gross == null ? 'Валовий прибуток: собівартість невідома' : `Валовий прибуток${pf.partial ? ', оцінка' : ''}${pf.margin != null && rev ? ` (${Math.round(100 * pf.margin)}%)` : ''}`}</div></div></div>
+      ${pf.note ? `<div class="note" style="margin-top:10px">${pf.note}</div>` : ''}
       ${rows.length >= 4000 ? '<div class="note" style="margin-top:10px">У списку нижче — останні 4000 продажів за період. Підсумки вгорі пораховано за весь період повністю.</div>' : ''}
       ${rows.length ? `<div class="card tw" style="margin-top:12px"><table><tr><th>№</th><th>Час</th><th>Позиції</th><th>Клієнт і канал</th><th>Оплата</th><th>Хто</th><th class="num">Сума</th><th></th></tr>
       ${rows.map(s => `<tr style="${s.status === 'refunded' ? 'opacity:.55' : ''}"><td><b>${s.number}</b>${s.external_ref ? `<div class="small muted">${esc(s.external_ref)}</div>` : ''}</td><td class="small" style="white-space:nowrap">${dt(s.created_at)}</td><td class="small">${s.sale_items.map(i => `${esc(i.name)} × ${qtyf(i.qty)}`).join(', ')}</td>
@@ -102,6 +102,19 @@ async function periodAll(ctx) {
   o.from = S.firstDay; o.to = localDate(); route();
 }
 
+// Прибуток рахуємо лише з продажів, де собівартість відома. Продажі, перенесені з Flora24 без позицій,
+// собівартості не мають: для них прибуток оцінюємо за середньою маржею решти продажів і чесно це підписуємо.
+// r: { revenue, cost, checks, no_cost, no_cost_revenue }
+function profitOf(r) {
+  const noRev = +r.no_cost_revenue || 0, known = r.revenue - noRev, grossKnown = known - r.cost, partial = +r.no_cost > 0;
+  const margin = known > 0 && (!partial || r.no_cost_revenue != null) ? grossKnown / known : null;
+  const gross = !partial ? r.revenue - r.cost : margin == null ? null : grossKnown + noRev * margin;
+  const note = !partial ? '' : margin == null
+    ? `У цьому періоді собівартість невідома для всіх ${r.no_cost} продажів (їх перенесено з Flora24 без позицій), тому прибуток порахувати неможливо.`
+    : `Прибуток тут — оцінка. У ${r.no_cost} із ${r.checks} продажів собівартість невідома (їх перенесено з Flora24 без позицій): для них взято середню маржу ${Math.round(100 * margin)}%, як у продажів, де собівартість відома. Точно пораховано ${money(grossKnown)} прибутку з ${money(known)} виручки.`;
+  return { gross, partial, margin: margin == null ? null : !partial && r.revenue ? (r.revenue - r.cost) / r.revenue : margin, note, grossKnown, known };
+}
+
 /* ===== Аналітика ===== */
 PAGES.analytics = {
   from: addDays(localDate(), -29), to: localDate(), allShops: false, days: 14, cover: 7,
@@ -113,18 +126,25 @@ PAGES.analytics = {
     if (this.sub === 'restock') return this.restock($('#ab', el), shop);
     const r = await q(sb.rpc('report', { p_from: this.from, p_to: this.to, p_shop: shop }));
     this._r = r;
-    const gross = r.revenue - r.cost, net = gross - r.writeoff_cost - r.expenses - (+r.fees || 0);
+    // витрати і списання є в CRM не за всю історію продажів (раніше їх вели у Flora24): за довший період чистий результат не рахуємо
+    if (S.firstExpense === undefined) S.firstExpense = await sb.from('expenses').select('date').order('date').limit(1).then(x => (x.data || [])[0]?.date || null);
+    const noExp = !!(S.firstExpense && this.from < S.firstExpense && +r.checks);
+    this._noExp = noExp;
+    const pf = profitOf(r), gross = pf.gross, net = gross == null || noExp ? null : gross - r.writeoff_cost - r.expenses - (+r.fees || 0);
+    const approx = pf.partial ? '≈ ' : '';
     const bars = (list, lk, vk, fmt = money, lbl = x => x) => { const mx = Math.max(...list.map(x => +x[vk]), 1); return `<div class="bars">${list.map(x => `<div class="b"><span class="lbl" title="${esc(lbl(x[lk]))}">${esc(lbl(x[lk]))}</span><span class="bar" style="width:${Math.max(2, 60 * x[vk] / mx)}%"></span><span>${fmt(x[vk])}</span></div>`).join('') || '<span class="muted">—</span>'}</div>`; };
     $('#ab', el).innerHTML = `<div class="grid g4">
       <div class="card kpi hero"><div class="v">${money(r.revenue)}</div><div class="l">Виручка</div></div>
       <div class="card kpi"><div class="v">${r.checks}</div><div class="l">Чеків</div></div>
       <div class="card kpi"><div class="v">${money(r.avg_check)}</div><div class="l">Середній чек</div></div>
-      <div class="card kpi"><div class="v">${money(gross)}</div><div class="l">Валовий прибуток (${r.revenue ? Math.round(100 * gross / r.revenue) : 0}%)</div></div>
-      <div class="card kpi"><div class="v">${money(r.writeoff_cost)}</div><div class="l">Списання (${r.cost ? Math.round(100 * r.writeoff_cost / (r.cost + r.writeoff_cost)) : 0}% від собів.)</div></div>
+      <div class="card kpi"><div class="v">${gross == null ? '—' : approx + money(gross)}</div><div class="l">${gross == null ? 'Валовий прибуток: собівартість невідома' : `Валовий прибуток${pf.partial ? ', оцінка' : ''} (${Math.round(100 * pf.margin)}%)`}</div></div>
+      <div class="card kpi"><div class="v">${money(r.writeoff_cost)}</div><div class="l">Списання${gross == null ? '' : ` (${approx}${r.revenue - gross + +r.writeoff_cost > 0 ? Math.round(100 * r.writeoff_cost / (r.revenue - gross + +r.writeoff_cost)) : 0}% від собів.)`}</div></div>
       <div class="card kpi"><div class="v">${money(r.expenses)}</div><div class="l">Витрати</div></div>
-      <div class="card kpi"><div class="v" style="color:${net < 0 ? 'var(--err)' : 'inherit'}">${money(net)}</div><div class="l">Чистий результат</div></div>
+      <div class="card kpi"><div class="v" style="color:${net < 0 ? 'var(--err)' : 'inherit'}">${net == null ? '—' : approx + money(net)}</div><div class="l">${noExp ? 'Чистий результат: витрати неповні' : `Чистий результат${pf.partial && net != null ? ', оцінка' : ''}`}</div></div>
       <div class="card kpi"><div class="v">${money(r.discounts)}</div><div class="l">Знижки і бонуси клієнтам</div></div></div>
-      <p class="small muted">Чистий результат = валовий прибуток − списання − витрати${+r.fees ? ` − комісія банку ${money(r.fees)}` : ''}.${+r.payouts ? ` Не враховано як витрати: ${money(r.payouts)} (видача власникам та інші позначені категорії).` : ''}${+r.no_cost ? ` У ${r.no_cost} продажів немає собівартості (перенесені без позицій) — прибуток по них завищений.` : ''}</p>
+      <p class="small muted">Чистий результат = валовий прибуток − списання − витрати${+r.fees ? ` − комісія банку ${money(r.fees)}` : ''}.${+r.payouts ? ` Не враховано як витрати: ${money(r.payouts)} (видача власникам та інші позначені категорії).` : ''}</p>
+      ${pf.note ? `<div class="note" style="margin-top:8px">${pf.note}</div>` : ''}
+      ${noExp ? `<div class="note" style="margin-top:8px">Витрати і списання внесені в CRM лише з ${dd(S.firstExpense)} (до того їх вели у Flora24), а період починається раніше. Тому «Витрати» й «Списання» тут неповні, і чистий результат не рахується. Щоб побачити його, оберіть період від ${dd(S.firstExpense)}. <a href="#" onclick="PAGES.analytics.from='${S.firstExpense}';route();return false">Показати з ${dd(S.firstExpense)}</a></div>` : ''}
       <div class="grid g2" style="margin-top:12px">
         <div class="card"><h3>Виручка по днях</h3>${bars(r.by_day, 'd', 'revenue', money, dd)}</div>
         <div class="card"><h3>Топ товарів</h3><div class="tw"><table><tr><th>Товар</th><th class="num">К-сть</th><th class="num">Виручка</th><th class="num">Прибуток</th></tr>${r.top_products.map(p => `<tr><td>${esc(p.name)}</td><td class="num">${qtyf(p.qty)}</td><td class="num">${money(p.revenue)}</td><td class="num">${money(p.profit)}</td></tr>`).join('')}</table></div></div>
@@ -140,8 +160,8 @@ PAGES.analytics = {
       <div class="row" style="margin-top:14px"><button onclick="PAGES.analytics.copyTg()">${ic('copy', 'sm')} Звіт для Telegram</button><button onclick="PAGES.analytics.csv()">${ic('download', 'sm')} CSV по днях</button></div>`;
   },
   copyTg() {
-    const r = this._r; const gross = r.revenue - r.cost;
-    copy(`📊 Звіт ${dd(this.from)}–${dd(this.to)}${this.allShops ? '' : ' · ' + shopName(S.shop)}\n💰 Виручка: ${money(r.revenue)}\n🧾 Чеків: ${r.checks}, середній ${money(r.avg_check)}\n📈 Валовий прибуток: ${money(gross)}\n🥀 Списання: ${money(r.writeoff_cost)}\n💸 Витрати: ${money(r.expenses)}\n✅ Чистий: ${money(gross - r.writeoff_cost - r.expenses)}\n\n🔝 Топ:\n${r.top_products.slice(0, 5).map((p, i) => `${i + 1}. ${p.name} — ${money(p.revenue)}`).join('\n')}`);
+    const r = this._r; const pf = profitOf(r), gross = pf.gross, ap = pf.partial ? '≈ ' : '';
+    copy(`📊 Звіт ${dd(this.from)}–${dd(this.to)}${this.allShops ? '' : ' · ' + shopName(S.shop)}\n💰 Виручка: ${money(r.revenue)}\n🧾 Чеків: ${r.checks}, середній ${money(r.avg_check)}\n📈 Валовий прибуток: ${gross == null ? 'собівартість невідома' : ap + money(gross)}\n🥀 Списання: ${money(r.writeoff_cost)}\n💸 Витрати: ${money(r.expenses)}\n✅ Чистий: ${gross == null || this._noExp ? '— (дані неповні)' : ap + money(gross - r.writeoff_cost - r.expenses - (+r.fees || 0))}${pf.partial ? '\n(оцінка: у частини продажів собівартість невідома)' : ''}\n\n🔝 Топ:\n${r.top_products.slice(0, 5).map((p, i) => `${i + 1}. ${p.name} — ${money(p.revenue)}`).join('\n')}`);
   },
   csv() { downloadCSV(`zvit-${this.from}-${this.to}.csv`, [['Дата', 'Виручка', 'Прибуток', 'Чеків'], ...this._r.by_day.map(d => [d.d, d.revenue, d.profit, d.checks])]); },
   async restock(box, shop) {

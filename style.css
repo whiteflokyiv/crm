@@ -161,6 +161,9 @@ html[data-theme=dark] .tag:not(.w):not(.e):not(.g):not(.r){color:var(--green-ink
 .chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
 .chips button{border-radius:999px;min-height:32px;padding:0 13px;font-size:13.5px}
 .chips.wrap{flex-wrap:wrap;overflow:visible}
+.pgh{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;margin:18px 2px 8px;font-size:16px}
+.pgh:first-child{margin-top:4px}
+.pgh small{font-size:12.5px;font-weight:400}
 .chips button.on{background:var(--sel);border-color:var(--sel);color:var(--on-sel)}
 .empty{color:var(--muted);text-align:center;padding:34px 16px}
 .empty .ic{width:30px;height:30px;display:block;margin:0 auto 8px;opacity:.55}
@@ -277,7 +280,7 @@ html[data-theme=dark] .tag:not(.w):not(.e):not(.g):not(.r){color:var(--green-ink
 .bottom a .nbadge{position:absolute;top:2px;right:16%;margin:0}
 #urgbar{display:flex;align-items:center;gap:8px;background:var(--rose-soft);color:var(--rose-ink);border:1px solid var(--rose-line);border-radius:12px;padding:10px 14px;margin-bottom:14px;text-decoration:none;font-weight:600}
 .inbox{display:grid;grid-template-columns:340px minmax(0,1fr) 330px;gap:12px;height:calc(100vh - 132px);min-height:520px}
-.inbox>.card{padding:12px;min-height:0;display:flex;flex-direction:column}
+.inbox>.card{padding:12px;min-height:0;min-width:0;display:flex;flex-direction:column}
 .ib-list{overflow:hidden}
 .ib-list #ibl{overflow:auto;flex:1;margin:0 -6px;padding:0 6px}
 .ib-list #ibs{width:100%}
@@ -370,7 +373,7 @@ input[type=range]:disabled{opacity:.45}
 .ai-log{max-height:300px;overflow:auto;display:flex;flex-direction:column;gap:6px}
 .ai-log .msg{max-width:95%}
 @media (max-width:1439px){.inbox{grid-template-columns:340px minmax(0,1fr)}.inbox .ib-side{display:none}.inbox.side-open .ib-side{display:flex;position:fixed;right:10px;top:10px;bottom:84px;width:min(390px,calc(100vw - 20px));z-index:40;box-shadow:var(--sh-up)}.ib-side .ib-close{display:inline-flex}}
-@media (max-width:860px){.inbox{grid-template-columns:1fr;height:calc(100vh - 208px);height:calc(100dvh - 208px)}.inbox.has-conv .ib-list{display:none}.inbox:not(.has-conv) .ib-chat{display:none}.ib-back{display:inline-flex}
+@media (max-width:860px){.inbox{grid-template-columns:minmax(0,1fr);height:calc(100vh - 208px);height:calc(100dvh - 208px)}.inbox.has-conv .ib-list{display:none}.inbox:not(.has-conv) .ib-chat{display:none}.ib-back{display:inline-flex}
   /* відкрита розмова на телефоні займає весь екран: заголовок сторінки не забирає місце */
   #page:has(.inbox.has-conv) .page-head,#page:has(.inbox.has-conv) #urgbar{display:none}
   #page:has(.inbox.has-conv) .inbox{height:calc(100vh - 150px);height:calc(100dvh - 150px)}
