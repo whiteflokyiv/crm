@@ -149,6 +149,7 @@ PAGES.products = {
     this.draw();
   },
   draw() {
+    if (!$('#pl') || !$('#plg') || !$('#plf')) return;          // сторінку вже закрито, поки чекали дані
     const s = this.search.toLowerCase(), st = this.st;
     const base = S.products.filter(p => (!this.cat || p.category_id === this.cat) && (!s || p.name.toLowerCase().includes(s) || (p.sku || '').toLowerCase().includes(s)));
     const found = this.grp ? base.filter(p => pgroup(p) === this.grp) : base;

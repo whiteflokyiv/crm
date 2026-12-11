@@ -129,7 +129,7 @@ PAGES.analytics = {
     this._r = r;
     // витрати і списання є в CRM не за всю історію продажів (раніше їх вели у Flora24): за довший період чистий результат не рахуємо
     if (S.firstExpense === undefined) S.firstExpense = await sb.from('expenses').select('date').order('date').limit(1).then(x => (x.data || [])[0]?.date || null);
-    const noExp = !!(S.firstExpense && this.from < S.firstExpense && +r.checks);
+    const noExp = !!(S.firstExpense && addDays(this.from, 31) < S.firstExpense && +r.checks);   // перший місяць допускаємо: витрати починаються на кілька днів пізніше за продажі
     this._noExp = noExp;
     const pf = profitOf(r), gross = pf.gross, net = gross == null || noExp ? null : gross - r.writeoff_cost - r.expenses - (+r.fees || 0);
     const approx = pf.partial ? '≈ ' : '';
