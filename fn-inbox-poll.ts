@@ -236,7 +236,54 @@ async function pollChannel(ch: any, sec: any) {
   return added;
 }
 
+// ---- імпорт фото з вивантаження Telegram (Telegram Desktop → ChatExport) ----
+// POST {op:'photo', chat, topic, topicName, chatName, msg, date, caption, w, h, big, thumb} (base64 JPEG), заголовок x-import-key
+const b64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function importPhoto(p: any) {
+  const fref = `tg:${p.chat}${p.topic ? ':' + p.topic : ''}`;
+  const ref = `tgx:${p.chat}:${p.msg}`;
+  const { data: dup } = await sb.from('photos').select('id').eq('external_ref', ref).maybeSingle();
+  if (dup) return { skip: 'have' };
+  let { data: folder } = await sb.from('photo_folders').select('id,cover_url').eq('external_ref', fref).maybeSingle();
+  if (!folder) {
+    const name = [p.chatName, p.topic ? (p.topicName || `тема ${p.topic}`) : null].filter(Boolean).join(' / ');
+    const ins = await sb.from('photo_folders').upsert({ name, source: 'telegram', external_ref: fref }, { onConflict: 'external_ref' }).select('id,cover_url').single();
+    if (ins.error) throw new Error(ins.error.message);
+    folder = ins.data;
+  }
+  const taken = new Date(p.date * 1000).toISOString();
+  const { data: same } = await sb.from('photos').select('id').eq('folder_id', folder!.id).eq('source', 'telegram').eq('taken_at', taken).limit(1);
+  if (same?.length) return { skip: 'bot' };
+  const base = `gallery/${folder!.id}/tgx-${p.msg}`;
+  const a = await sb.storage.from('photos').upload(base + '.jpg', b64(p.big), { contentType: 'image/jpeg', upsert: true });
+  if (a.error) throw new Error(a.error.message);
+  const b = await sb.storage.from('photos').upload(base + '-t.jpg', b64(p.thumb), { contentType: 'image/jpeg', upsert: true });
+  if (b.error) throw new Error(b.error.message);
+  const pub = (x: string) => sb.storage.from('photos').getPublicUrl(x).data.publicUrl;
+  const big = b64(p.big).length;
+  const ins = await sb.from('photos').insert({
+    folder_id: folder!.id, url: pub(base + '.jpg'), thumb_url: pub(base + '-t.jpg'), path: base + '.jpg', thumb_path: base + '-t.jpg',
+    caption: (p.caption ?? '').slice(0, 500) || null, w: p.w, h: p.h, bytes: big, source: 'telegram', external_ref: ref, taken_at: taken,
+  });
+  if (ins.error && !/duplicate/i.test(ins.error.message)) throw new Error(ins.error.message);
+  if (!folder!.cover_url) await sb.from('photo_folders').update({ cover_url: pub(base + '-t.jpg') }).eq('id', folder!.id);
+  return { ok: 1 };
+}
+
 Deno.serve(async (req) => {
+  const ik = req.headers.get('x-import-key');
+  if (ik) {
+    const { data: okI } = await sb.rpc('check_import_key', { k: ik });
+    if (!okI) return new Response('forbidden', { status: 403 });
+    try {
+      const p = await req.json();
+      if (p.op === 'stats') {
+        const { data } = await sb.rpc('import_stats');
+        return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify(await importPhoto(p)), { headers: { 'content-type': 'application/json' } });
+    } catch (e) { return new Response(JSON.stringify({ error: (e as Error).message }), { status: 500, headers: { 'content-type': 'application/json' } }); }
+  }
   const { data: okKey } = await sb.rpc('check_poll_key', { k: req.headers.get('x-poll-key') ?? '' });
   if (!okKey) return new Response('forbidden', { status: 403 });
   const { data: chans } = await sb.from('channels').select('*').in('kind', ['instagram', 'facebook']).eq('active', true).not('connected_at', 'is', null);
