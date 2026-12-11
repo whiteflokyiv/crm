@@ -272,7 +272,7 @@
       try { const v = JSON.parse(localStorage.getItem('orders-column-visibility') || '{}'); if (!(v.labels && v.discount && v.paymentMethods && v.customer)) { localStorage.setItem('orders-column-visibility', JSON.stringify({ ...v, labels: true, discount: true, paymentMethods: true, customer: true })); if (location.pathname === '/orders') await go('/products', /product/i); } } catch (e) {}
       const idxOf = (H, name) => H.indexOf(name);
       const L = await list('/orders', /order/i, (cell, tr, tds, H) => {
-        const n = cell('#'); if (!/^\d+$/.test(n)) return null;
+        const n = cell('#'); if (!/^[A-Za-z0-9-]*\d[A-Za-z0-9-]*$/.test(n)) return null;   // старі замовлення мають номери на кшталт BR-WF-172
         const a = tr.querySelector('a[href^="/orders/"]');
         const li = idxOf(H, 'Labels');
         const labels = li >= 0 && tds[li] ? [...new Set([...tds[li].querySelectorAll('[data-slot=badge]')].map(b => clean(b.innerText)).filter(Boolean))].sort() : [];
@@ -292,7 +292,7 @@
 
       // картки: нові, змінені, без позицій і всі незавершені
       const need = L.rows.filter(r => r.href && (!known[r.n] || known[r.n][0] !== r.fp || !known[r.n][1] || !FINAL.includes(r.status)));
-      need.sort((a, b) => (FINAL.includes(a.status) ? 1 : 0) - (FINAL.includes(b.status) ? 1 : 0) || b.n - a.n);
+      need.sort((a, b) => (FINAL.includes(a.status) ? 1 : 0) - (FINAL.includes(b.status) ? 1 : 0) || (parseInt(b.n.replace(/\D+/g, '')) || 0) - (parseInt(a.n.replace(/\D+/g, '')) || 0));
       P.details = {}; let done = 0;
       for (const r of need.slice(0, maxDetails)) {
         try { S.step = 'Замовлення №' + r.n + ' (' + (++done) + '/' + Math.min(need.length, maxDetails) + ')'; const d = await orderDetail(r, !FINAL.includes(r.status)); if (d) P.details[r.n] = d; else fail('order ' + r.n, 'картка не відкрилась'); }
