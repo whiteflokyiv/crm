@@ -231,6 +231,11 @@
     '/statistics/participants', '/statistics/pnl', '/statistics/abc', '/settings/company', '/orders/assembly-plan'];
 
   async function run(opts) {
+    if (opts.resume) {        // продовжити: пропустити картки й замовлення, які вже лежать в архіві
+      const [o, c] = await Promise.all([rpc('flora_archive_paths', { p_key: KEY, p_kind: 'order' }), rpc('flora_archive_paths', { p_key: KEY, p_kind: 'card' })]);
+      opts.skipOrders = [...(opts.skipOrders || []), ...(o || [])]; opts.skipCards = [...(opts.skipCards || []), ...(c || [])];
+      log('Уже в архіві: замовлень ' + (o || []).length + ', карток ' + (c || []).length);
+    }
     const parts = opts.parts || ['lists', 'details', 'pages', 'orders'];
     const lists = {};
     if (parts.includes('lists') || parts.includes('details') || parts.includes('orders')) for (const p of LISTS) {

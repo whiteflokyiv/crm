@@ -64,3 +64,15 @@ create or replace function flora_archive_files_fill() returns int language sql s
   select count(*)::int from ins $$;
 revoke all on function flora_archive_files_fill() from public, anon, authenticated;
 grant execute on function flora_archive_file_try(text) to service_role;
+
+-- які сторінки вже є в архіві (щоб після перерви продовжити, а не почати спочатку)
+create or replace function flora_archive_paths(p_key text, p_kind text) returns text[]
+language plpgsql security definer stable set search_path = public as $$
+begin
+  if not exists (select 1 from private.app_secrets where key = 'flora' and value = p_key) then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+  return (select coalesce(array_agg(data->>'path'), '{}') from flora_archive where kind = p_kind and data ? 'path');
+end $$;
+revoke all on function flora_archive_paths(text, text) from public;
+grant execute on function flora_archive_paths(text, text) to anon, authenticated;
