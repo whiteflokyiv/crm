@@ -11,9 +11,10 @@ PAGES.finance = {
   async sales(box) {
     const rows = await qAll(() => sb.from('sales').select('*, clients(name,phone), sale_items(name,qty,price)').eq('shop_id', S.shop).gte('created_at', dayStart(this.from)).lt('created_at', dayStart(addDays(this.to, 1))).order('created_at', { ascending: false }).order('id'), 4000);
     const ok = rows.filter(r => r.status === 'completed');
-    const noCost = ok.filter(r => !+r.cost_total && +r.total > 0);
-    let tot = { revenue: ok.reduce((a, r) => a + +r.total, 0), cost: ok.reduce((a, r) => a + +r.cost_total, 0), checks: ok.length, no_cost: noCost.length, no_cost_revenue: noCost.reduce((a, r) => a + +r.total, 0) };
-    if (rows.length >= 4000) tot = await q(sb.rpc('report', { p_from: this.from, p_to: this.to, p_shop: S.shop }));   // список обрізано: підсумки бере база за весь період
+    // підсумки рахує база (так само, як в Аналітиці): по позиціях, за весь період, навіть якщо список нижче обрізано
+    let tot;
+    try { tot = await q(sb.rpc('report', { p_from: this.from, p_to: this.to, p_shop: S.shop })); }
+    catch { tot = { revenue: ok.reduce((a, r) => a + +r.total, 0), cost: ok.reduce((a, r) => a + +r.cost_total, 0), checks: ok.length, no_cost: 0 }; }
     const rev = +tot.revenue, checks = +tot.checks, pf = profitOf(tot), gross = pf.gross;
     box.innerHTML = `<div class="grid g4"><div class="card kpi"><div class="v">${money(rev)}</div><div class="l">Виручка</div></div><div class="card kpi"><div class="v">${checks}</div><div class="l">Чеків, середній ${money(checks ? rev / checks : 0)}</div></div>
       <div class="card kpi"><div class="v">${gross == null ? '—' : (pf.partial ? '≈ ' : '') + money(gross)}</div><div class="l">${gross == null ? 'Валовий прибуток: собівартість невідома' : `Валовий прибуток${pf.partial ? ', оцінка' : ''}${pf.margin != null && rev ? ` (${Math.round(100 * pf.margin)}%)` : ''}`}</div></div></div>
@@ -110,8 +111,8 @@ function profitOf(r) {
   const margin = known > 0 && (!partial || r.no_cost_revenue != null) ? grossKnown / known : null;
   const gross = !partial ? r.revenue - r.cost : margin == null ? null : grossKnown + noRev * margin;
   const note = !partial ? '' : margin == null
-    ? `У цьому періоді собівартість невідома для всіх ${r.no_cost} продажів (їх перенесено з Flora24 без позицій), тому прибуток порахувати неможливо.`
-    : `Прибуток тут — оцінка. У ${r.no_cost} із ${r.checks} продажів собівартість невідома (їх перенесено з Flora24 без позицій): для них взято середню маржу ${Math.round(100 * margin)}%, як у продажів, де собівартість відома. Точно пораховано ${money(grossKnown)} прибутку з ${money(known)} виручки.`;
+    ? `У цьому періоді собівартість невідома для всіх продажів, тому прибуток порахувати неможливо.`
+    : `Прибуток тут — оцінка. У ${r.no_cost} із ${r.checks} продажів собівартість відома не повністю (переважно букети з вітрини, яких немає в каталозі) — на ${money(noRev)} виручки. Для цієї частини взято середню маржу ${Math.round(100 * margin)}%, як у решти. Точно пораховано ${money(grossKnown)} прибутку з ${money(known)} виручки. Доставка і пакувальний папір мають нульову собівартість: доставку враховано у витратах.`;
   return { gross, partial, margin: margin == null ? null : !partial && r.revenue ? (r.revenue - r.cost) / r.revenue : margin, note, grossKnown, known };
 }
 

@@ -1,10 +1,9 @@
 -- =====================================================================
 -- Оновлення 4: чесний прибуток у звіті
 -- ---------------------------------------------------------------------
--- Продажі, перенесені з Flora24 без позицій (квітень–листопад 2026), не мають собівартості.
--- Раніше звіт рахував для них прибуток = виручка, тому за довгий період прибуток виходив ~96%.
--- Тепер звіт окремо віддає виручку таких продажів (no_cost_revenue), а прибуток по днях
--- рахується лише там, де собівартість відома. Файл можна запускати повторно.
+-- Звіт окремо віддає виручку з невідомою собівартістю (no_cost_revenue): продажі без позицій і позиції,
+-- яких немає в каталозі (переважно букети з вітрини). Раніше для них прибуток = виручка, і за довгий
+-- період прибуток виходив ~96%. Прибуток по днях рахується лише там, де собівартість відома. Файл можна запускати повторно.
 -- =====================================================================
 
 create or replace function report(p_from date, p_to date, p_shop uuid default null) returns jsonb language plpgsql stable as $$
@@ -31,8 +30,13 @@ begin
     'avg_check', (select coalesce(round(avg(total),2),0) from s),
     'discounts', (select coalesce(sum(discount + bonus_used),0) from s),
     'fees', (select coalesce(sum(fee),0) from s),
-    'no_cost', (select count(*) from s where cost_total = 0 and total > 0),
-    'no_cost_revenue', (select coalesce(sum(total),0) from s where cost_total = 0 and total > 0),
+    -- невідома собівартість: продажі зовсім без позицій + позиції, які не знайшлись у каталозі
+    -- (переважно букети з вітрини). Доставка й пакування з нульовою собівартістю вважаються відомими:
+    -- доставка оплачується окремо як витрата.
+    'no_cost', (select count(*) from s where total > 0 and (not exists (select 1 from si where si.sale_id = s.id)
+                  or exists (select 1 from si where si.sale_id = s.id and si.product_id is null and coalesce(si.cost, 0) = 0 and si.price > 0))),
+    'no_cost_revenue', (select coalesce(sum(total),0) from s where total > 0 and not exists (select 1 from si where si.sale_id = s.id))
+                     + (select coalesce(sum(qty * price),0) from si where product_id is null and coalesce(cost, 0) = 0 and price > 0),
     'writeoff_cost', (select coalesce(sum(total_cost),0) from w),
     'expenses', (select coalesce(sum(amount),0) from e where not payout),
     'payouts', (select coalesce(sum(amount),0) from e where payout),
