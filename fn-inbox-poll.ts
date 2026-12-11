@@ -252,7 +252,7 @@ async function importPhoto(p: any) {
     folder = ins.data;
   }
   const taken = new Date(p.date * 1000).toISOString();
-  const { data: same } = await sb.from('photos').select('id').eq('folder_id', folder!.id).eq('source', 'telegram').eq('taken_at', taken).limit(1);
+  const { data: same } = await sb.from('photos').select('id').eq('folder_id', folder!.id).eq('source', 'telegram').eq('taken_at', taken).like('external_ref', 'tg:%').limit(1);
   if (same?.length) return { skip: 'bot' };
   const base = `gallery/${folder!.id}/tgx-${p.msg}`;
   const a = await sb.storage.from('photos').upload(base + '.jpg', b64(p.big), { contentType: 'image/jpeg', upsert: true });
