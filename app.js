@@ -461,6 +461,7 @@ function nextOccurrence(iso) {
 
 /* ===== Стан системи ===== */
 PAGES.status = {
+  async backupKey() { const k = await q(sb.rpc('backup_key')); try { await navigator.clipboard.writeText(k); toast('Ключ скопійовано. Вставте його на GitHub у поле Secret'); } catch { window.prompt('Скопіюйте ключ:', k); } },
   async render(el) {
     el.innerHTML = `<div class="page-head"><h1>Стан системи</h1><button onclick="route()">${ic('refresh-cw', 'sm')} Оновити</button></div><div id="stb"><div class="empty">Завантаження…</div></div>`;
     const s = await q(sb.rpc('system_status'));
@@ -472,12 +473,13 @@ PAGES.status = {
     else add(!fl.ok ? 'bad' : fm > 180 ? 'warn' : 'ok', 'Flora24', !fl.ok ? `Остання синхронізація ${fm} хв тому завершилась помилкою: ${fl.error || ''}` : `Оновлено ${fm} хв тому. Нових продажів: ${fl.sales_new}, оновлено: ${fl.sales_upd}, змін залишків: ${fl.stock_adj}, нових клієнтів: ${fl.clients_new}.`,
       fl.ok ? `<dl class="kv" style="margin-top:6px"><dt>Сьогодні у CRM</dt><dd>${fl.today?.sales ?? 0} продажів на ${money(fl.today?.revenue)}</dd><dt>Замовлень у роботі</dt><dd>${fl.open_orders ?? 0}</dd><dt>Склад (собівартість)</dt><dd>${money(fl.stock_value)}</dd>${fl.pending_details ? `<dt>Без позицій</dt><dd>${fl.pending_details} замовлень — довантажаться наступного разу</dd>` : ''}</dl>
         ${[...(fl.warnings || []), ...(fl.scraper_errors || [])].map(w => `<div class="note" style="margin-top:6px">${esc(w)}</div>`).join('')}` : '');
-    // резервна копія: щоночі база зберігається в закритий репозиторій на GitHub (див. backup.sql)
-    const bk = (await sb.from('sync_log').select('created_at,ok,summary').eq('kind', 'backup').order('id', { ascending: false }).limit(1)).data?.[0];
-    const bh = bk ? Math.round((new Date(s.now) - new Date(bk.created_at)) / 3600000) : null;
-    add(!bk ? 'warn' : !bk.ok ? 'bad' : bh > 36 ? 'warn' : 'ok', 'Резервна копія бази',
-      !bk ? 'Ще не робилась.' : !bk.ok ? `Остання спроба (${dt(bk.created_at)}) не вдалась: ${bk.summary?.error || 'помилка'}`
-        : `Остання: ${dt(bk.created_at)}${bh > 36 ? ' — це більше доби тому, нічна копія не спрацювала' : ''}. Таблиць: ${bk.summary?.tables ?? '—'}, рядків: ${bk.summary?.rows ?? '—'}. Фото в копію не входять.`);
+    // резервна копія (backup.sql): щоночі знімок у самій базі + копія в закритий репозиторій на GitHub
+    const [bl, bg] = await Promise.all(['backup_local', 'backup'].map(k => sb.from('sync_log').select('created_at,ok,summary').eq('kind', k).order('id', { ascending: false }).limit(1).then(r => (r.data || [])[0])));
+    const hrs = x => Math.round((new Date(s.now) - new Date(x.created_at)) / 3600000);
+    const bpart = (x, name, none) => !x ? none : !x.ok ? `${name}: остання спроба (${dt(x.created_at)}) не вдалась — ${x.summary?.error || 'помилка'}` : `${name}: остання ${dt(x.created_at)}${hrs(x) > 36 ? ' — це більше доби тому' : ''}`;
+    add((bl && !bl.ok) || (bg && !bg.ok) ? 'bad' : !bl || !bg || hrs(bl) > 36 || hrs(bg) > 36 ? 'warn' : 'ok', 'Резервна копія бази',
+      `${bpart(bl, 'У самій базі (7 останніх ночей)', 'У самій базі: перша копія буде цієї ночі')}. ${bpart(bg, 'На GitHub', 'На GitHub: ще не налаштовано')}. Фото в копію не входять.`,
+      isOwner() ? `<button class="s" style="margin-top:8px" onclick="PAGES.status.backupKey()">${ic('copy', 'sm')} Скопіювати ключ для копії на GitHub</button>` : '');
     (s.channels || []).forEach(c => { const pm = mins(c.last_poll); const polled = ['instagram', 'facebook'].includes(c.kind);
       add(!c.connected_at ? 'warn' : c.last_error ? 'bad' : polled && (pm === null || pm > 10) ? 'warn' : 'ok', c.name, !c.connected_at ? 'Канал не підключений.' : c.last_error ? 'Помилка: ' + c.last_error : polled ? `Працює. Остання перевірка нових повідомлень ${pm ?? '—'} хв тому.` : 'Підключено.'); });
     (s.cron || []).filter(j => +j.failed_24h > 0).forEach(j => add('warn', 'Фонове завдання «' + j.jobname + '»', `Невдалих запусків за добу: ${j.failed_24h}. Останній стан: ${j.last_status || '—'}.`));
