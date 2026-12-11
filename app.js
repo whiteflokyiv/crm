@@ -427,10 +427,9 @@ PAGES.dashboard = {
     const courier = S.profile.role === 'courier';
     let ordQ = sb.from('orders').select('*').in('due_date', [t, tm]).neq('status', 'cancelled').order('due_time');
     if (courier) ordQ = ordQ.eq('courier_id', S.user.id);
-    const [orders, sales, low, dates, waiting] = await Promise.all([
+    const [orders, sales, dates, waiting] = await Promise.all([
       q(ordQ),
       courier ? [] : q(sb.from('sales').select('total,cost_total,shop_id,payment_method').eq('status', 'completed').gte('created_at', dayStart(t)).lt('created_at', dayStart(tm)).limit(1000)),
-      courier ? [] : q(sb.rpc('restock', { p_days: 14, p_cover_days: 3, p_shop: S.shop || null })),
       courier ? [] : q(sb.from('client_dates').select('*, clients(name,phone)')),
       courier ? { count: 0 } : sb.from('conversations').select('id', { count: 'exact', head: true }).eq('needs_reply', true).neq('status', 'done'),
     ]);
@@ -449,9 +448,7 @@ PAGES.dashboard = {
       <div class="grid g2" style="margin-top:14px">
         <div class="card"><h3>Замовлення на сьогодні</h3>${ol(td)}</div>
         <div class="card"><h3>Замовлення на завтра</h3>${ol(tmr)}</div>
-        ${courier ? '' : `<div class="card"><h3>Закінчується — вистачить менш ніж на 3 дні</h3>${low.filter(r => +r.suggest > 0).slice(0, 12).map(r => `<div class="row" style="padding:3px 0"><span class="sp">${esc(r.name)}</span><span class="muted small">є ${qtyf(r.stock)}</span><b>+${qtyf(r.suggest)}</b></div>`).join('') || '<div class="muted">Усе в нормі</div>'}
-          ${isManager() ? '<div style="margin-top:10px"><a href="#/analytics/restock">Що докупити</a></div>' : ''}</div>
-        <div class="card"><h3>Важливі дати клієнтів на 7 днів</h3>${upcoming.map(d => `<div class="row" style="padding:3px 0"><span class="sp">${esc(d.clients?.name || '')} — ${esc(d.title)}</span><span class="small">${dd(d.next)}</span>${d.clients?.phone ? `<a class="btn s i" href="tel:${esc(d.clients.phone)}" aria-label="Подзвонити">${ic('phone', 'sm')}</a>` : ''}</div>`).join('') || '<div class="muted">Немає</div>'}</div>`}
+        ${courier ? '' : `<div class="card"><h3>Важливі дати клієнтів на 7 днів</h3>${upcoming.map(d => `<div class="row" style="padding:3px 0"><span class="sp">${esc(d.clients?.name || '')} — ${esc(d.title)}</span><span class="small">${dd(d.next)}</span>${d.clients?.phone ? `<a class="btn s i" href="tel:${esc(d.clients.phone)}" aria-label="Подзвонити">${ic('phone', 'sm')}</a>` : ''}</div>`).join('') || '<div class="muted">Немає</div>'}</div>`}
       </div>`;
   }
 };
