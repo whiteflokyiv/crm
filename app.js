@@ -468,9 +468,9 @@ PAGES.dashboard = {
     const adUah = accs.reduce((a, x) => a + (+x.spend_uah || 0), 0);
     const byBrand = {}; accs.forEach(x => { if (x.error) return; const b = byBrand[x.brand] ||= { spend: 0, uah: 0, cur: x.currency, list: [] }; b.spend += +x.spend || 0; b.uah += +x.spend_uah || 0; b.list.push(x); });
     const STATE = { running: ['g', 'Крутиться'], stopped: ['', 'Немає активних кампаній'], pay: ['e', 'Потрібна оплата'], off: ['e', 'Акаунт не працює'] };
-    const adsHtml = ads?.error === 'no_token'
-      ? `<div class="note">Реклама Meta ще не підключена до CRM. ${isOwner() ? 'Потрібен токен Meta з правом читання реклами в Supabase → Edge Functions → Secrets (META_TOKEN).' : 'Підключає власник.'}</div>`
-      : ads?.error ? `<div class="note bad">Не вдалося отримати дані реклами Meta. Спробуйте оновити сторінку пізніше.</div>`
+    const adsHtml = ads?.error === 'no_token' || ads?.error === 'unavailable'
+      ? `<div class="note">Реклама Meta ще не підключена до CRM. ${isOwner() ? 'Потрібні функція meta-ads у Supabase і токен Meta з правом читання реклами (META_TOKEN), див. README, оновлення 5.' : 'Підключає власник.'}</div>`
+      : ads?.error ? `<div class="note bad">Не вдалося отримати дані реклами Meta: ${esc(ads.error)}</div>`
       : `<div class="tw"><table><tr><th>Бренд</th><th class="num">Витрачено</th><th>Стан</th></tr>${Object.entries(byBrand).map(([b, v]) => `<tr><td><b>${esc(b)}</b>${v.list.length > 1 ? `<div class="small muted">${v.list.map(x => esc(x.name)).join(', ')}</div>` : ''}</td><td class="num">${v.spend.toFixed(2)} ${esc(v.cur || '')}${v.uah ? `<div class="small muted">≈ ${money(v.uah)}</div>` : ''}</td><td>${v.list.map(x => `<span class="tag ${STATE[x.state]?.[0] || ''}" title="${esc(x.name + ': ' + x.status)}">${STATE[x.state]?.[1] || esc(x.status)}</span>${x.state === 'pay' || x.state === 'off' ? `<div class="small muted">${esc(x.name)}: ${esc(x.status)}</div>` : ''}`).join(' ')}</td></tr>`).join('')}</table></div>
         ${accs.some(x => x.error) ? `<div class="small muted">Не прочиталось: ${accs.filter(x => x.error).map(x => esc(x.brand + ' (' + x.id + ')')).join(', ')}</div>` : ''}
         <p class="small muted">За даними Meta${ads?.rate_usd ? `, у гривнях за курсом НБУ ${ads.rate_usd}` : ''}. Реклама тут лише відображається, CRM її не змінює.</p>`;
