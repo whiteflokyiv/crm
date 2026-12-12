@@ -47,6 +47,7 @@ jobs:
             code=$(curl -sS -o out.json -w '%{http_code}' -X POST "https://api.supabase.com/v1/projects/$PROJECT_REF/database/query" \
               -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H 'Content-Type: application/json' --data @body.json)
             if [ "$code" -ge 200 ] && [ "$code" -lt 300 ]; then echo "OK: $f"
+            elif [ "$code" = "403" ]; then echo "::warning::Токен SUPABASE_ACCESS_TOKEN не має права на базу даних. Запустіть $f вручну: Supabase → SQL Editor → вставити вміст файлу → Run."; continue
             else echo "Помилка $code у $f: $(jq -r '.message // .error // "без опису"' out.json 2>/dev/null | head -c 500)"; exit 1; fi
           done < files.txt
           rm -f out.json body.json
