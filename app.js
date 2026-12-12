@@ -455,6 +455,12 @@ PAGES.dashboard = {
       </div>`;
     if (mgr) this.period($('#dpa', el));
   },
+  async saveRent() {
+    const v = num($('#rentm').value);
+    if (!(v >= 0)) return toast('Вкажіть суму', 'err');
+    await q(sb.from('settings').upsert({ key: 'rent_monthly', value: { amount: v } }));
+    S.settings.rent_monthly = { amount: v }; toast('Оренду збережено'); route();
+  },
   // Лише власник і директор: виручка з окремо Second Flowers, витрати за категоріями, реклама Meta по брендах
   async period(box) {
     const shop = S.shops.length > 1 ? null : S.shop;   // головна власника — по всіх магазинах
@@ -474,17 +480,27 @@ PAGES.dashboard = {
       : `<div class="tw"><table><tr><th>Бренд</th><th class="num">Витрачено</th><th>Стан</th></tr>${Object.entries(byBrand).map(([b, v]) => `<tr><td><b>${esc(b)}</b>${v.list.length > 1 ? `<div class="small muted">${v.list.map(x => esc(x.name)).join(', ')}</div>` : ''}</td><td class="num">${v.spend.toFixed(2)} ${esc(v.cur || '')}${v.uah ? `<div class="small muted">≈ ${money(v.uah)}</div>` : ''}</td><td>${v.list.map(x => `<span class="tag ${STATE[x.state]?.[0] || ''}" title="${esc(x.name + ': ' + x.status)}">${STATE[x.state]?.[1] || esc(x.status)}</span>${x.state === 'pay' || x.state === 'off' ? `<div class="small muted">${esc(x.name)}: ${esc(x.status)}</div>` : ''}`).join(' ')}</td></tr>`).join('')}</table></div>
         ${accs.some(x => x.error) ? `<div class="small muted">Не прочиталось: ${accs.filter(x => x.error).map(x => esc(x.brand + ' (' + x.id + ')')).join(', ')}</div>` : ''}
         <p class="small muted">За даними Meta${ads?.rate_usd ? `, у гривнях за курсом НБУ ${ads.rate_usd}` : ''}. Реклама тут лише відображається, CRM її не змінює.</p>`;
-    const exps = (r.expense_cats || []);
+    // Оренда по днях: місячна сума з налаштувань (settings.rent_monthly) ділиться на дні місяця, записана в «Витратах» оренда тут не рахується
+    const rentM = +(S.settings.rent_monthly?.amount) || 0, isRent = c => /оренд|аренд/i.test(c || '');
+    let exps = (r.expense_cats || []), expTotal = +r.expenses || 0, rentDays = 0, rentShare = 0;
+    if (rentM) {
+      for (let d = this.from; d <= this.to; d = addDays(d, 1)) { const y = +d.slice(0, 4), m = +d.slice(5, 7); rentShare += rentM / new Date(y, m, 0).getDate(); rentDays++; }
+      rentShare = Math.round(rentShare * 100) / 100;
+      const recorded = exps.filter(e => isRent(e.cat)).reduce((a, e) => a + +e.amount, 0);
+      exps = [{ cat: `Оренда: частка за ${rentDays} дн. (${money(rentM)} на місяць)`, amount: rentShare, rent: true }, ...exps.filter(e => !isRent(e.cat))];
+      expTotal = expTotal - recorded + rentShare;
+    }
+    const rentForm = isManager() ? `<div class="row" style="margin-top:8px"><label class="f" style="flex:1">Оренда на місяць, ₴<input type="number" id="rentm" value="${rentM || ''}" placeholder="Сума за місяць"></label><button class="s" onclick="PAGES.dashboard.saveRent()">Зберегти</button></div>` : '';
     box.innerHTML = `<div class="grid g4">
         <div class="card kpi hero"><div class="v">${money(r.revenue)}</div><div class="l">Виручка всього</div></div>
         ${secondCards(r)}
         <div class="card kpi"><div class="v">${r.checks}</div><div class="l">Чеків, середній ${money(r.avg_check)}</div></div>
         <div class="card kpi"><div class="v">${pf.gross == null ? '—' : (pf.partial ? '≈ ' : '') + money(pf.gross)}</div><div class="l">Валовий прибуток${pf.partial ? ', оцінка' : ''}</div></div>
-        <div class="card kpi"><div class="v">${money(r.expenses)}</div><div class="l">Витрати за період</div></div>
+        <div class="card kpi"><div class="v">${money(expTotal)}</div><div class="l">Витрати за період${rentM ? ', з орендою по днях' : ''}</div></div>
         <div class="card kpi"><div class="v">${ads?.accounts ? money(adUah) : '—'}</div><div class="l">Реклама Meta${ads?.accounts ? ' (≈ у гривнях)' : ''}</div></div></div>
       <div class="grid g2" style="margin-top:12px">
-        <div class="card"><h3>Витрати: оренда, зарплата та інше</h3>${exps.length ? `<table>${exps.map(e => `<tr><td>${esc(e.cat)}</td><td class="num">${money(e.amount)}</td></tr>`).join('')}<tr><td><b>Разом</b></td><td class="num"><b>${money(r.expenses)}</b></td></tr></table>` : '<div class="muted">За цей період витрат у CRM немає</div>'}
-          <p class="small muted">З розділу «Фінанси → Витрати». Реклама Meta окремо праворуч.</p></div>
+        <div class="card"><h3>Витрати: оренда, зарплата та інше</h3>${exps.length ? `<table>${exps.map(e => `<tr><td>${esc(e.cat)}</td><td class="num">${money(e.amount)}</td></tr>`).join('')}<tr><td><b>Разом</b></td><td class="num"><b>${money(expTotal)}</b></td></tr></table>` : '<div class="muted">За цей період витрат у CRM немає</div>'}
+          <p class="small muted">З розділу «Фінанси → Витрати»${rentM ? '; оренда рахується по днях, а не в день оплати' : '. Вкажіть оренду на місяць, щоб бачити її частку щодня'}. Реклама Meta окремо праворуч.</p>${rentForm}</div>
         <div class="card"><h3>Реклама Meta</h3>${adsHtml}</div>
       </div>`;
   },
