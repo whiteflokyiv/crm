@@ -135,3 +135,35 @@ begin
 end $$;
 revoke all on function payroll_base(date, date) from public, anon;
 grant execute on function payroll_base(date, date) to authenticated;
+
+-- 7. Хто зробив букет / хто прийняв замовлення: працівники ставлять у Flora24 позначку зі своїм ім'ям.
+--    marks — як ім'я працівника пишеться в позначках (кілька варіантів).
+alter table payroll_staff add column if not exists marks text[] not null default '{}';
+update payroll_staff set marks = case name
+    when 'Настя' then '{Настя,Анастасія,Анастасия}'::text[]
+    when 'Яна' then '{Яна}'::text[]
+    when 'Ангеліна' then '{Ангеліна,Ангелина}'::text[]
+    when 'Віолетта' then '{Віолетта,Виолетта,Віолета}'::text[]
+    when 'Віталік' then '{Віталік,Виталик,Віталій,Виталий}'::text[]
+    else array[name] end
+  where marks = '{}';
+
+-- продажі з позначками за період (без Second Flowers): сума букетів у продажу; якщо позицій немає — уся сума
+create or replace function payroll_marks(p_from date, p_to date) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare res jsonb;
+begin
+  if not is_manager() then raise exception 'Лише власник і директор'; end if;
+  select coalesce(jsonb_agg(x order by x.day), '[]') into res from (
+    select kyiv_date(s.created_at) as day, s.shop_id, s.labels, s.total,
+      case when not exists (select 1 from sale_items si where si.sale_id = s.id) then s.total
+        else (select coalesce(sum(si.qty * si.price), 0) from sale_items si where si.sale_id = s.id
+              and (si.bouquet_id is not null or (si.product_id is null and si.price > 0 and si.name !~* 'достав|пакув|папір|листівк'))) end as bouquets
+    from sales s
+    where s.status = 'completed' and coalesce(s.channel, '') <> 'second_flowers' and coalesce(array_length(s.labels, 1), 0) > 0
+      and s.created_at >= (p_from::timestamp at time zone 'Europe/Kiev') and s.created_at < ((p_to + 1)::timestamp at time zone 'Europe/Kiev')
+  ) x;
+  return res;
+end $$;
+revoke all on function payroll_marks(date, date) from public, anon;
+grant execute on function payroll_marks(date, date) to authenticated;
