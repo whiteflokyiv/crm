@@ -12,7 +12,6 @@ const GRAPH = 'https://graph.facebook.com/v21.0';
 const DEFAULT_ACCOUNTS = [
   { id: 'act_636585631351258', brand: 'White Flo' },          // WFK
   { id: 'act_779353923236331', brand: 'Broom Room' },         // BRF 2018 USD
-  { id: 'act_1142681316584738', brand: 'Broom Room' },        // Broom Room 2022
   { id: 'act_1067019109404175', brand: 'Second Flowers' },    // Second Flowers Kyiv
 ];
 // account_status Meta: 1 активний, 2 вимкнений, 3 є неоплачений борг, 7 перевірка, 8 очікує розрахунку,
