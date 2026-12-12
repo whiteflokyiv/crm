@@ -26,6 +26,8 @@ const diag = async label => { // лише службові ознаки стор
         showing: /Showing:/.test(main),
         code: /verification|code|код|OTP/i.test(main),
         lang: document.documentElement.lang,
+        buttons: [...document.querySelectorAll('button')].slice(0, 8).map(b => t(b.innerText)),
+        text: /Register Device/.test(main) ? t(main.slice(main.indexOf('Register Device'))).length && String(main.slice(main.indexOf('Register Device'), main.indexOf('Register Device') + 400)).replace(/\s+/g, ' ').replace(/\d{3,}/g, '…') : '',
       };
     });
     console.log('[' + label + ']', JSON.stringify(d));
