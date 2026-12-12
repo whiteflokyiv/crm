@@ -167,3 +167,36 @@ begin
 end $$;
 revoke all on function payroll_marks(date, date) from public, anon;
 grant execute on function payroll_marks(date, date) to authenticated;
+
+-- 8. Нагадування: продажі за день без позначки «хто прийняв» (адміністратор) чи «хто зробив» (флорист).
+--    Бачать усі співробітники, крім кур'єрів; ставки й суми зарплат не розкриваються.
+create or replace function _has_mark(p_labels text[], p_marks text[]) returns boolean
+language sql immutable as $$
+  select exists (
+    select 1 from unnest(coalesce(p_labels, '{}')) l, unnest(coalesce(p_marks, '{}')) m
+    where btrim(m) <> '' and (lower(btrim(l)) = lower(btrim(m))
+      or (position(' ' in btrim(m)) = 0 and lower(btrim(m)) = any (regexp_split_to_array(lower(l), '[^[:alpha:]'']+'))))
+  ) $$;
+
+create or replace function unmarked_sales(p_day date default null) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare d date := coalesce(p_day, kyiv_date(now())); res jsonb; adm text[]; flo text[];
+begin
+  if not is_staff() or coalesce((select role from profiles where id = auth.uid()), '') = 'courier' then raise exception 'forbidden' using errcode = '42501'; end if;
+  select coalesce(array_agg(m), '{}') into adm from payroll_staff ps, unnest(case when cardinality(ps.marks) > 0 then ps.marks else array[ps.name] end) m where ps.active and ps.pct_base = 'cash';
+  select coalesce(array_agg(m), '{}') into flo from payroll_staff ps, unnest(case when cardinality(ps.marks) > 0 then ps.marks else array[ps.name] end) m where ps.active and ps.pct_base = 'bouquets';
+  select coalesce(jsonb_agg(x order by x.at), '[]') into res from (
+    select s.id, s.shop_id, s.created_at as at, s.total, s.external_ref as ref, c.name as client,
+      cardinality(adm) > 0 and not _has_mark(s.labels, adm) as need_admin,
+      cardinality(flo) > 0 and not _has_mark(s.labels, flo)
+        and (not exists (select 1 from sale_items si where si.sale_id = s.id)
+             or exists (select 1 from sale_items si where si.sale_id = s.id and (si.bouquet_id is not null
+                  or (si.product_id is null and si.price > 0 and si.name !~* 'достав|пакув|папір|листівк')))) as need_florist
+    from sales s left join clients c on c.id = s.client_id
+    where s.status = 'completed' and coalesce(s.channel, '') <> 'second_flowers'
+      and s.created_at >= (d::timestamp at time zone 'Europe/Kiev') and s.created_at < ((d + 1)::timestamp at time zone 'Europe/Kiev')
+  ) x where x.need_admin or x.need_florist;
+  return res;
+end $$;
+revoke all on function unmarked_sales(date) from public, anon;
+grant execute on function unmarked_sales(date) to authenticated;

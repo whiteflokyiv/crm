@@ -468,7 +468,7 @@ PAGES.dashboard = {
     const ol = list => list.length ? `<table>${list.map(o => `<tr class="click" onclick="PAGES.orders.open('${o.id}')"><td style="width:64px"><b>${esc(o.due_time || '—')}</b></td><td>№${o.number} ${esc(o.recipient_name || '')}<div class="small muted">${esc(o.address || (o.delivery_type === 'pickup' ? 'Самовивіз' : ''))}</div></td><td class="num"><span class="tag ${OSTATUS_TAG[o.status]}">${OSTATUS[o.status]}</span></td></tr>`).join('')}</table>` : '<div class="muted">Немає</div>';
     const td = orders.filter(o => o.due_date === t), tmr = orders.filter(o => o.due_date === tm);
     const mgr = isManager();
-    $('#d', el).innerHTML = `
+    $('#d', el).innerHTML = `${courier ? '' : '<div id="dmark"></div>'}
       ${mgr ? `<div style="margin-bottom:16px"><div class="row" style="margin-bottom:10px">${periodPicker('PAGES.dashboard')}</div><div id="dpa"><div class="empty">Завантаження…</div></div></div>` : ''}
       ${courier ? '' : `<div class="grid g4">
         ${mgr ? '' : `<div class="card kpi hero"><div class="v">${money(rev)}</div><div class="l">Виручка сьогодні</div></div>
@@ -482,6 +482,18 @@ PAGES.dashboard = {
         ${courier ? '' : `<div class="card"><h3>Важливі дати клієнтів на 7 днів</h3>${upcoming.map(d => `<div class="row" style="padding:3px 0"><span class="sp">${esc(d.clients?.name || '')} — ${esc(d.title)}</span><span class="small">${dd(d.next)}</span>${d.clients?.phone ? `<a class="btn s i" href="tel:${esc(d.clients.phone)}" aria-label="Подзвонити">${ic('phone', 'sm')}</a>` : ''}</div>`).join('') || '<div class="muted">Немає</div>'}</div>`}
       </div>`;
     if (mgr) this.period($('#dpa', el));
+    if (!courier) this.marks($('#dmark', el));
+  },
+  // нагадування: продажі за сьогодні без позначки у Flora24 «хто прийняв» (адміністратор) і «хто зробив» (флорист)
+  async marks(box) {
+    const { data, error } = await sb.rpc('unmarked_sales', {});
+    if (error || !box || !box.isConnected || !data?.length) return;
+    const late = new Date().getHours() >= 19;
+    const tm = x => new Date(x).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
+    box.innerHTML = `<div class="card" style="margin-bottom:14px;border:2px solid ${late ? 'var(--err)' : 'var(--amber-line)'}">
+      <h3 style="margin-top:0">${ic('triangle-alert', 'sm')} Позначте у Flora24, хто прийняв і хто зробив: ${data.length} ${data.length === 1 ? 'замовлення' : 'замовлень'} за сьогодні</h3>
+      <div class="tw"><table>${data.map(x => `<tr><td style="width:56px">${tm(x.at)}</td><td>${esc(x.ref || '')}${x.client ? `<div class="small muted">${esc(x.client)}</div>` : ''}</td><td class="num">${money(x.total)}</td><td>${x.need_admin ? '<span class="tag e">хто прийняв</span> ' : ''}${x.need_florist ? '<span class="tag e">хто зробив</span>' : ''}</td></tr>`).join('')}</table></div>
+      <p class="small muted" style="margin-bottom:0">Поставте в «Мітках» замовлення у Flora24 ім'я адміністратора, який прийняв замовлення, і флориста, який зробив букет. Без цього не нарахується відсоток. Не закривайте зміну, поки цей список не стане порожнім. CRM бачить зміни з Flora24 раз на годину.</p></div>`;
   },
   async saveRent() {
     const v = num($('#rentm').value);
