@@ -80,7 +80,7 @@ try {
     const labels = await page.evaluate(() => [...document.querySelectorAll('input[type=checkbox]')].map(i => ((i.closest('label') || i.parentElement || {}).innerText || '').trim()));
     console.log('Реєстрація пристрою «CRM облако», місця:', JSON.stringify(labels));
     if (await boxes.count() !== 1 || !/White Flo/i.test(labels[0] || '')) { console.log('Місця не такі, як очікувалось: пристрій не реєструю'); await done(5); }
-    await page.locator('input[type=text]').first().fill('CRM облако');
+    await page.getByRole('textbox').first().fill('CRM облако');
     if (!(await boxes.first().isChecked())) await boxes.first().check({ force: true });
     await page.getByRole('button', { name: 'Register Device' }).click();
     await page.waitForTimeout(8000);
