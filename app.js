@@ -420,6 +420,7 @@ async function boot() {
 
 /* ===== Головна ===== */
 PAGES.dashboard = {
+  from: localDate(), to: localDate(),
   async render(el) {
     const t = localDate(), tm = addDays(t, 1);
     const hello = (() => { const h = new Date().getHours(); return h < 5 ? 'Доброї ночі' : h < 12 ? 'Доброго ранку' : h < 18 ? 'Добрий день' : 'Добрий вечір'; })();
@@ -438,10 +439,12 @@ PAGES.dashboard = {
     const upcoming = dates.map(d => ({ ...d, next: nextOccurrence(d.date) })).filter(d => d.next <= addDays(t, 7)).sort((a, b) => a.next.localeCompare(b.next));
     const ol = list => list.length ? `<table>${list.map(o => `<tr class="click" onclick="PAGES.orders.open('${o.id}')"><td style="width:64px"><b>${esc(o.due_time || '—')}</b></td><td>№${o.number} ${esc(o.recipient_name || '')}<div class="small muted">${esc(o.address || (o.delivery_type === 'pickup' ? 'Самовивіз' : ''))}</div></td><td class="num"><span class="tag ${OSTATUS_TAG[o.status]}">${OSTATUS[o.status]}</span></td></tr>`).join('')}</table>` : '<div class="muted">Немає</div>';
     const td = orders.filter(o => o.due_date === t), tmr = orders.filter(o => o.due_date === tm);
+    const mgr = isManager();
     $('#d', el).innerHTML = `
+      ${mgr ? `<div style="margin-bottom:16px"><div class="row" style="margin-bottom:10px">${periodPicker('PAGES.dashboard')}</div><div id="dpa"><div class="empty">Завантаження…</div></div></div>` : ''}
       ${courier ? '' : `<div class="grid g4">
-        <div class="card kpi hero"><div class="v">${money(rev)}</div><div class="l">Виручка сьогодні</div></div>
-        <div class="card kpi"><div class="v">${sales.length}</div><div class="l">Чеків, середній ${money(sales.length ? rev / sales.length : 0)}</div></div>
+        ${mgr ? '' : `<div class="card kpi hero"><div class="v">${money(rev)}</div><div class="l">Виручка сьогодні</div></div>
+        <div class="card kpi"><div class="v">${sales.length}</div><div class="l">Чеків, середній ${money(sales.length ? rev / sales.length : 0)}</div></div>`}
         <a class="card kpi" href="#/orders" style="text-decoration:none;color:inherit"><div class="v">${td.length} <span class="muted" style="font-weight:500">/ ${tmr.length}</span></div><div class="l">Замовлень сьогодні / завтра</div></a>
         <a class="card kpi" href="#/inbox" style="text-decoration:none;color:inherit"><div class="v" style="${waiting.count ? 'color:var(--rose)' : ''}">${waiting.count ?? 0}</div><div class="l">Клієнтів чекають відповіді</div></a></div>`}
       ${!courier && fl ? `<a class="small muted" href="${isManager() ? '#/status' : '#/'}" style="display:inline-flex;gap:6px;align-items:center;margin-top:10px;text-decoration:none"><span class="dot ${fl.ok ? (Date.now() - new Date(fl.at) < 3 * 3600e3 ? 'ok' : 'warn') : 'bad'}"></span>Дані з Flora24 оновлено ${ago(fl.at)} тому${fl.ok ? '' : ' — з помилкою'}</a>` : ''}
@@ -450,7 +453,41 @@ PAGES.dashboard = {
         <div class="card"><h3>Замовлення на завтра</h3>${ol(tmr)}</div>
         ${courier ? '' : `<div class="card"><h3>Важливі дати клієнтів на 7 днів</h3>${upcoming.map(d => `<div class="row" style="padding:3px 0"><span class="sp">${esc(d.clients?.name || '')} — ${esc(d.title)}</span><span class="small">${dd(d.next)}</span>${d.clients?.phone ? `<a class="btn s i" href="tel:${esc(d.clients.phone)}" aria-label="Подзвонити">${ic('phone', 'sm')}</a>` : ''}</div>`).join('') || '<div class="muted">Немає</div>'}</div>`}
       </div>`;
-  }
+    if (mgr) this.period($('#dpa', el));
+  },
+  // Лише власник і директор: виручка з окремо Second Flowers, витрати за категоріями, реклама Meta по брендах
+  async period(box) {
+    const shop = S.shops.length > 1 ? null : S.shop;   // головна власника — по всіх магазинах
+    const [r, ads] = await Promise.all([
+      q(sb.rpc('report', { p_from: this.from, p_to: this.to, p_shop: shop })),
+      sb.functions.invoke('meta-ads', { body: { from: this.from, to: this.to } }).then(x => x.error ? { error: 'unavailable' } : x.data).catch(() => ({ error: 'unavailable' })),
+    ]);
+    if (!box.isConnected) return;
+    const pf = profitOf(r), sc = secondOf(r);
+    const accs = (ads && ads.accounts) || [];
+    const adUah = accs.reduce((a, x) => a + (+x.spend_uah || 0), 0);
+    const byBrand = {}; accs.forEach(x => { if (x.error) return; const b = byBrand[x.brand] ||= { spend: 0, uah: 0, cur: x.currency, list: [] }; b.spend += +x.spend || 0; b.uah += +x.spend_uah || 0; b.list.push(x); });
+    const STATE = { running: ['g', 'Крутиться'], stopped: ['', 'Немає активних кампаній'], pay: ['e', 'Потрібна оплата'], off: ['e', 'Акаунт не працює'] };
+    const adsHtml = ads?.error === 'no_token'
+      ? `<div class="note">Реклама Meta ще не підключена до CRM. ${isOwner() ? 'Потрібен токен Meta з правом читання реклами в Supabase → Edge Functions → Secrets (META_TOKEN).' : 'Підключає власник.'}</div>`
+      : ads?.error ? `<div class="note bad">Не вдалося отримати дані реклами Meta. Спробуйте оновити сторінку пізніше.</div>`
+      : `<div class="tw"><table><tr><th>Бренд</th><th class="num">Витрачено</th><th>Стан</th></tr>${Object.entries(byBrand).map(([b, v]) => `<tr><td><b>${esc(b)}</b>${v.list.length > 1 ? `<div class="small muted">${v.list.map(x => esc(x.name)).join(', ')}</div>` : ''}</td><td class="num">${v.spend.toFixed(2)} ${esc(v.cur || '')}${v.uah ? `<div class="small muted">≈ ${money(v.uah)}</div>` : ''}</td><td>${v.list.map(x => `<span class="tag ${STATE[x.state]?.[0] || ''}" title="${esc(x.name + ': ' + x.status)}">${STATE[x.state]?.[1] || esc(x.status)}</span>${x.state === 'pay' || x.state === 'off' ? `<div class="small muted">${esc(x.name)}: ${esc(x.status)}</div>` : ''}`).join(' ')}</td></tr>`).join('')}</table></div>
+        ${accs.some(x => x.error) ? `<div class="small muted">Не прочиталось: ${accs.filter(x => x.error).map(x => esc(x.brand + ' (' + x.id + ')')).join(', ')}</div>` : ''}
+        <p class="small muted">За даними Meta${ads?.rate_usd ? `, у гривнях за курсом НБУ ${ads.rate_usd}` : ''}. Реклама тут лише відображається, CRM її не змінює.</p>`;
+    const exps = (r.expense_cats || []);
+    box.innerHTML = `<div class="grid g4">
+        <div class="card kpi hero"><div class="v">${money(r.revenue)}</div><div class="l">Виручка всього</div></div>
+        ${secondCards(r)}
+        <div class="card kpi"><div class="v">${r.checks}</div><div class="l">Чеків, середній ${money(r.avg_check)}</div></div>
+        <div class="card kpi"><div class="v">${pf.gross == null ? '—' : (pf.partial ? '≈ ' : '') + money(pf.gross)}</div><div class="l">Валовий прибуток${pf.partial ? ', оцінка' : ''}</div></div>
+        <div class="card kpi"><div class="v">${money(r.expenses)}</div><div class="l">Витрати за період</div></div>
+        <div class="card kpi"><div class="v">${ads?.accounts ? money(adUah) : '—'}</div><div class="l">Реклама Meta${ads?.accounts ? ' (≈ у гривнях)' : ''}</div></div></div>
+      <div class="grid g2" style="margin-top:12px">
+        <div class="card"><h3>Витрати: оренда, зарплата та інше</h3>${exps.length ? `<table>${exps.map(e => `<tr><td>${esc(e.cat)}</td><td class="num">${money(e.amount)}</td></tr>`).join('')}<tr><td><b>Разом</b></td><td class="num"><b>${money(r.expenses)}</b></td></tr></table>` : '<div class="muted">За цей період витрат у CRM немає</div>'}
+          <p class="small muted">З розділу «Фінанси → Витрати». Реклама Meta окремо праворуч.</p></div>
+        <div class="card"><h3>Реклама Meta</h3>${adsHtml}</div>
+      </div>`;
+  },
 };
 function nextOccurrence(iso) {
   const t = localDate(); const y = +t.slice(0, 4);
