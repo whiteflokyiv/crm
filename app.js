@@ -479,7 +479,7 @@ PAGES.dashboard = {
       : ads?.error ? `<div class="note bad">Не вдалося отримати дані реклами Meta: ${esc(ads.error)}</div>`
       : `<div class="tw"><table><tr><th>Бренд</th><th class="num">Витрачено</th><th>Стан</th></tr>${Object.entries(byBrand).map(([b, v]) => `<tr><td><b>${esc(b)}</b>${v.list.length > 1 ? `<div class="small muted">${v.list.map(x => esc(x.name)).join(', ')}</div>` : ''}</td><td class="num">${v.spend.toFixed(2)} ${esc(v.cur || '')}${v.uah ? `<div class="small muted">≈ ${money(v.uah)}</div>` : ''}</td><td>${v.list.map(x => `<span class="tag ${STATE[x.state]?.[0] || ''}" title="${esc(x.name + ': ' + x.status)}">${STATE[x.state]?.[1] || esc(x.status)}</span>${x.state === 'pay' || x.state === 'off' ? `<div class="small muted">${esc(x.name)}: ${esc(x.status)}</div>` : ''}`).join(' ')}</td></tr>`).join('')}</table></div>
         ${accs.some(x => x.error) ? `<div class="small muted">Не прочиталось: ${accs.filter(x => x.error).map(x => esc(x.brand + ' (' + x.id + ')')).join(', ')}</div>` : ''}
-        <p class="small muted">За даними Meta${ads?.rate_usd ? `, у гривнях за курсом НБУ ${ads.rate_usd}` : ''}. Реклама тут лише відображається, CRM її не змінює.</p>`;
+        <p class="small muted">За даними Meta${ads?.rate_usd ? `, у гривнях за курсом ${ads.rate_source === 'mono' ? 'Монобанку (продаж)' : 'НБУ'} ${ads.rate_usd}` : ''}. Реклама тут лише відображається, CRM її не змінює.</p>`;
     // Оренда по днях: місячна сума з налаштувань (settings.rent_monthly) ділиться на дні місяця, записана в «Витратах» оренда тут не рахується
     const rentM = +(S.settings.rent_monthly?.amount) || 0, isRent = c => /оренд|аренд/i.test(c || '');
     let exps = (r.expense_cats || []), expTotal = +r.expenses || 0, rentDays = 0, rentShare = 0;

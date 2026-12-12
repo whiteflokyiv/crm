@@ -54,12 +54,24 @@ Deno.serve(async (req) => {
       return b;
     };
 
-    // курс НБУ на сьогодні, щоб показати витрати в гривнях
+    // курс у гривнях: Монобанк, колонка «Продаж» (rateSell); якщо Монобанк недоступний — курс НБУ
     const rates: Record<string, number> = { UAH: 1 };
+    let rateSource: 'mono' | 'nbu' | null = null;
     try {
-      const nbu = await (await fetch('https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange?json')).json();
-      for (const x of nbu) rates[x.cc] = Number(x.rate);
-    } catch { /* без курсу покажемо лише у валюті акаунта */ }
+      const mono = await (await fetch('https://api.monobank.ua/bank/currency')).json();
+      const codes: Record<number, string> = { 840: 'USD', 978: 'EUR' };
+      for (const x of Array.isArray(mono) ? mono : []) {
+        if (x.currencyCodeB === 980 && codes[x.currencyCodeA] && Number(x.rateSell) > 0) rates[codes[x.currencyCodeA]] = Number(x.rateSell);
+      }
+      if (rates.USD) rateSource = 'mono';
+    } catch { /* Монобанк недоступний або обмежив запити */ }
+    if (!rateSource) {
+      try {
+        const nbu = await (await fetch('https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange?json')).json();
+        for (const x of nbu) rates[x.cc] = Number(x.rate);
+        if (rates.USD) rateSource = 'nbu';
+      } catch { /* без курсу покажемо лише у валюті акаунта */ }
+    }
 
     const rows = await Promise.all(accounts.map(async (a) => {
       try {
@@ -86,7 +98,7 @@ Deno.serve(async (req) => {
         return { id: a.id, brand: a.brand, error: String((e as Error).message || e) };
       }
     }));
-    return json({ from, to, rate_usd: rates.USD ?? null, accounts: rows, at: new Date().toISOString() });
+    return json({ from, to, rate_usd: rates.USD ?? null, rate_source: rateSource, accounts: rows, at: new Date().toISOString() });
   } catch (e) {
     return json({ error: String((e as Error).message || e) }, 500);
   }
