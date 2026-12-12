@@ -27,7 +27,7 @@ jobs:
           if [ -z "$META_TOKEN" ]; then echo "Немає секрету META_TOKEN: функцію викладемо, але реклама не покажеться"; fi
       - name: Токен Meta у Supabase
         if: env.SKIP != '1' && env.META_TOKEN != ''
-        run: supabase secrets set META_TOKEN="$META_TOKEN" --project-ref "$PROJECT_REF" > /dev/null && echo "META_TOKEN записано"
+        run: supabase secrets set META_TOKEN="$META_TOKEN" --project-ref "$PROJECT_REF" --yes > /dev/null && echo "META_TOKEN записано"
       - name: Викласти функцію meta-ads
         if: env.SKIP != '1'
-        run: supabase functions deploy meta-ads --project-ref "$PROJECT_REF" --use-api
+        run: supabase functions deploy meta-ads --project-ref "$PROJECT_REF" --use-api --yes
