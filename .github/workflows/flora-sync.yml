@@ -1,0 +1,24 @@
+# Синхронізація Flora24 → CRM у хмарі GitHub: щогодини з 8:00 до 22:00 за Києвом і підсумкова о 21:30.
+# Потрібні секрети репозиторію: FLORA_LOGIN, FLORA_PASSWORD, FLORA_SYNC_KEY (див. README, оновлення 6).
+name: Flora24 sync
+on:
+  schedule:
+    - cron: '5 6-20 * * *'
+    - cron: '30 19 * * *'
+  workflow_dispatch:
+concurrency: { group: flora-sync, cancel-in-progress: false }
+permissions: { contents: read }
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: npm install --no-save --no-package-lock playwright@1.49.1 && npx playwright install --with-deps chromium
+      - run: node tools/flora-cloud-sync.mjs
+        env:
+          FLORA_LOGIN: ${{ secrets.FLORA_LOGIN }}
+          FLORA_PASSWORD: ${{ secrets.FLORA_PASSWORD }}
+          FLORA_SYNC_KEY: ${{ secrets.FLORA_SYNC_KEY }}

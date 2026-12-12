@@ -108,3 +108,15 @@ Checkbox: в карточке ФОП впишите ключ лицензии к
   supabase functions deploy meta-ads   # файл fn-meta-ads.ts → supabase/functions/meta-ads/index.ts
   ```
   Акаунти і бренди за замовчуванням: WFK → White Flo, BRF 2018 USD і Broom Room 2022 → Broom Room, Second Flowers Kyiv → Second Flowers. Змінити можна рядком `meta_ads` у таблиці `settings`.
+
+## Оновлення 6 — синхронізація з Flora24 у хмарі, без комп'ютера
+
+`.github/workflows/flora-sync.yml` щогодини з 8:00 до 22:00 за Києвом (і о 21:30) відкриває Flora24 у браузері без вікна на сервері GitHub, входить, запускає той самий `flora-sync.js` і передає знімок у CRM. Flora24 лише читається. Результат видно в CRM: «Стан системи», а також у GitHub → Actions → Flora24 sync (там лише стан і лічильники, без даних клієнтів).
+
+Один раз додайте три секрети: GitHub → репозиторій `crm` → Settings → Secrets and variables → Actions → New repository secret:
+1. `FLORA_LOGIN` — логін (пошта або телефон), яким ви входите у Flora24.
+2. `FLORA_PASSWORD` — пароль від Flora24.
+3. `FLORA_SYNC_KEY` — ключ синхронізації CRM: Supabase → SQL Editor → `select value from private.app_secrets where key = 'flora';` → Run → скопіювати значення.
+
+Поки секретів немає, запуск просто пропускається. Перевірити одразу: Actions → Flora24 sync → Run workflow.
+Якщо Flora24 при вході просить код з SMS чи пошти, хмарний вхід не спрацює — тоді лишається синхронізація через комп'ютер.
