@@ -51,6 +51,8 @@ const prod = id => S.products.find(p => p.id === id);
 const staffName = id => S.staff.find(s => s.id === id)?.full_name || '';
 const isOwner = () => S.profile?.role === 'owner';
 const isManager = () => ['owner', 'director'].includes(S.profile?.role);
+// ціни закупки і собівартість бачать лише власник і директор
+const seeCost = () => isManager();
 const opt = (list, val, label = 'name', empty) => (empty !== undefined ? `<option value="">${esc(empty)}</option>` : '') +
   list.map(x => `<option value="${esc(x.id)}" ${x.id === val ? 'selected' : ''}>${esc(x[label])}</option>`).join('');
 const optKV = (obj, val) => Object.entries(obj).map(([k, v]) => `<option value="${k}" ${k === val ? 'selected' : ''}>${esc(v)}</option>`).join('');
@@ -249,7 +251,7 @@ const NAV = [
   ['', 'house', 'Головна', 'all'], ['inbox', 'messages-square', 'Переписки', 'sell'], ['photos', 'images', 'Фото', 'sell'], null,
   ['pos', 'receipt-text', 'Каса', 'sell'], ['orders', 'calendar-check', 'Замовлення', 'all'], ['bouquets', 'flower-2', 'Букети', 'sell'], null,
   ['stock', 'package', 'Склад', 'sell'], ['products', 'tags', 'Товари', 'sell'], ['clients', 'users', 'Клієнти', 'sell'], null,
-  ['finance', 'wallet', 'Фінанси', 'sell'], ['analytics', 'chart-column', 'Аналітика', 'manager'], ['marketing', 'megaphone', 'Маркетинг', 'manager'], null,
+  ['finance', 'wallet', 'Фінанси', 'sell'], ['payroll', 'banknote', 'Зарплата', 'manager'], ['analytics', 'chart-column', 'Аналітика', 'manager'], ['marketing', 'megaphone', 'Маркетинг', 'manager'], null,
   ['status', 'activity', 'Стан системи', 'manager'], ['import', 'upload', 'Імпорт', 'owner'], ['settings', 'settings', 'Налаштування', 'manager'],
 ];
 function navAllowed(n) {
@@ -487,6 +489,13 @@ PAGES.dashboard = {
     await q(sb.from('settings').upsert({ key: 'rent_monthly', value: { amount: v } }));
     S.settings.rent_monthly = { amount: v }; toast('Оренду збережено'); route();
   },
+  async saveCosts(ym) {
+    const acc = num($('#cst-acc').value), ut = num($('#cst-ut').value), inet = num($('#cst-in').value);
+    const fixed = { ...(S.settings.fixed_costs || {}), accountant: acc };
+    const mc = { ...(S.settings.monthly_costs || {}), [ym]: { ...((S.settings.monthly_costs || {})[ym] || {}), utilities: ut, internet: inet } };
+    await q(sb.from('settings').upsert([{ key: 'fixed_costs', value: fixed }, { key: 'monthly_costs', value: mc }]));
+    S.settings.fixed_costs = fixed; S.settings.monthly_costs = mc; toast('Витрати збережено'); route();
+  },
   // Лише власник і директор: виручка з окремо Second Flowers, витрати за категоріями, реклама Meta по брендах
   async period(box) {
     const shop = S.shops.length > 1 ? null : S.shop;   // головна власника — по всіх магазинах
@@ -500,13 +509,27 @@ PAGES.dashboard = {
     const accs = (ads && ads.accounts) || [];
     const adUah = accs.reduce((a, x) => a + (+x.spend_uah || 0), 0);
     const byBrand = {}; accs.forEach(x => { if (x.error) return; const b = byBrand[x.brand] ||= { spend: 0, uah: 0, cur: x.currency, list: [] }; b.spend += +x.spend || 0; b.uah += +x.spend_uah || 0; b.conv = (b.conv || 0) + (+x.conversations || 0); b.list.push(x); });
-    const STATE = { running: ['g', 'Крутиться'], stopped: ['', 'Немає активних кампаній'], pay: ['e', 'Потрібна оплата'], off: ['e', 'Акаунт не працює'] };
+    // колір стану: зелений — крутиться, жовтий — пауза або не крутиться, червоний — не оплачено (з сумою боргу) або акаунт не працює
+    const STATE = { running: ['', 'Крутиться'], stopped: ['w', 'Пауза, не крутиться'], pay: ['e', 'Не оплачено'], off: ['e', 'Акаунт не працює'] };
+    const debtLine = x => !(+x.debt > 0) ? '' : (x.state === 'pay' || x.state === 'off')
+      ? `<div class="small" style="color:var(--err);font-weight:600">Борг ${(+x.debt).toFixed(2)} ${esc(x.currency || '')}${x.debt_uah ? ` ≈ ${money(x.debt_uah)}` : ''}</div>`
+      : `<div class="small muted" title="Нараховано Meta, буде списано з картки при наступному списанні">До списання ${(+x.debt).toFixed(2)} ${esc(x.currency || '')}${x.debt_uah ? ` ≈ ${money(x.debt_uah)}` : ''}</div>`;
+    const isSecond = b => /second/i.test(b || '');
+    // реальні списання Facebook з карток Монобанку
+    const mono = ads?.mono || {};
+    const monoHtml = !ads?.accounts ? '' : !mono.connected
+      ? `<div class="note" style="margin-top:10px">Реальні списання Facebook у гривнях і курс банку з’являться після підключення токена Монобанку (лише читання). ${isOwner() ? 'Кроки в README, оновлення 9.' : 'Підключає власник.'}</div>`
+      : `<div style="margin-top:12px"><h3 style="margin-bottom:6px">Списання з Монобанку</h3>
+        ${mono.charges?.length ? `<div class="row" style="gap:18px;margin-bottom:6px"><div><b>${money(mono.total_uah)}</b><div class="small muted">списано за період, ${mono.charges.length} платеж.</div></div>${mono.rate_usd ? `<div><b>${(+mono.rate_usd).toFixed(2)} ₴</b><div class="small muted">середній курс за $ (${(+mono.total_usd).toFixed(2)} $)</div></div>` : ''}</div>
+        <div class="tw"><table><tr><th>Дата</th><th class="num">₴</th><th class="num">Сума Meta</th><th class="num">Курс</th></tr>${mono.charges.slice().reverse().map(c => `<tr><td>${dd(c.day)} <span class="small muted">${esc(c.account || '')}</span></td><td class="num">${money(c.amount_uah)}</td><td class="num">${c.op_ccy === 'UAH' ? '—' : `${(+c.op_amount).toFixed(2)} ${esc(c.op_ccy)}`}</td><td class="num">${c.rate ? (+c.rate).toFixed(2) : '—'}</td></tr>`).join('')}</table></div>`
+        : `<div class="muted small">За цей період списань Facebook з карток Монобанку немає${Object.keys(mono.synced || {}).length ? '' : ' або виписка ще завантажується (до кількох хвилин)'}.</div>`}
+        ${mono.error ? `<div class="small" style="color:var(--err)">Монобанк: ${esc(mono.error)}</div>` : ''}</div>`;
     const adsHtml = ads?.error === 'no_token' || ads?.error === 'unavailable'
       ? `<div class="note">Реклама Meta ще не підключена до CRM. ${isOwner() ? 'Потрібні функція meta-ads у Supabase і токен Meta з правом читання реклами (META_TOKEN), див. README, оновлення 5.' : 'Підключає власник.'}</div>`
       : ads?.error ? `<div class="note bad">Не вдалося отримати дані реклами Meta: ${esc(ads.error)}</div>`
-      : `<div class="tw"><table><tr><th>Бренд</th><th class="num">Витрачено</th><th class="num" title="Скільки людей написали в Direct / Messenger після реклами (рахує Meta) і скільки коштувала одна така переписка">Переписки з реклами</th><th class="num" title="Нові люди, які вперше написали в Instagram бренду за цей період (бачить CRM, з реклами і без)">Нові в Direct</th><th>Стан</th></tr>${Object.entries(byBrand).map(([b, v]) => `<tr><td><b>${esc(b)}</b>${v.list.length > 1 ? `<div class="small muted">${v.list.map(x => esc(x.name)).join(', ')}</div>` : ''}</td><td class="num">${v.spend.toFixed(2)} ${esc(v.cur || '')}${v.uah ? `<div class="small muted">≈ ${money(v.uah)}</div>` : ''}</td><td class="num">${v.conv ? `<b>${v.conv}</b>${v.uah ? `<div class="small muted">${money(v.uah / v.conv)} за 1</div>` : ''}` : '0'}</td><td class="num">${leads?.[b] == null ? '<span class="muted">—</span>' : `<b>${leads[b]}</b>${v.uah && leads[b] ? `<div class="small muted">${money(v.uah / leads[b])} за 1</div>` : ''}`}</td><td>${v.list.map(x => `<span class="tag ${STATE[x.state]?.[0] || ''}" title="${esc(x.name + ': ' + x.status)}">${STATE[x.state]?.[1] || esc(x.status)}</span>${x.state === 'pay' || x.state === 'off' ? `<div class="small muted">${esc(x.name)}: ${esc(x.status)}</div>` : ''}`).join(' ')}</td></tr>`).join('')}</table></div>
+      : `<div class="tw"><table><tr><th>Бренд</th><th class="num">Витрачено</th><th class="num" title="Скільки людей написали в Direct / Messenger після реклами (рахує Meta) і скільки коштувала одна така переписка">Переписки з реклами</th><th class="num" title="Нові люди, які вперше написали в Instagram бренду за цей період (бачить CRM, з реклами і без)">Нові в Direct</th><th>Стан</th></tr>${Object.entries(byBrand).map(([b, v]) => `<tr><td><b>${esc(b)}</b>${v.list.length > 1 ? `<div class="small muted">${v.list.map(x => esc(x.name)).join(', ')}</div>` : ''}</td><td class="num">${v.spend.toFixed(2)} ${esc(v.cur || '')}${v.uah ? `<div class="small muted">≈ ${money(v.uah)}</div>` : ''}</td>${isSecond(b) ? '<td></td><td></td>' : `<td class="num">${v.conv ? `<b>${v.conv}</b>${v.uah ? `<div class="small muted">${money(v.uah / v.conv)} за 1</div>` : ''}` : '0'}</td><td class="num">${leads?.[b] == null ? '<span class="muted">—</span>' : `<b>${leads[b]}</b>${v.uah && leads[b] ? `<div class="small muted">${money(v.uah / leads[b])} за 1</div>` : ''}`}</td>`}<td>${v.list.map(x => `<span class="tag ${STATE[x.state]?.[0] || ''}" title="${esc(x.name + ': ' + x.status)}">${STATE[x.state]?.[1] || esc(x.status)}</span>${debtLine(x)}${x.state === 'pay' || x.state === 'off' ? `<div class="small muted">${esc(x.name)}: ${esc(x.status)}</div>` : ''}`).join(' ')}</td></tr>`).join('')}</table></div>
         ${accs.some(x => x.error) ? `<div class="small muted">Не прочиталось: ${accs.filter(x => x.error).map(x => esc(x.brand + ' (' + x.id + ')')).join(', ')}</div>` : ''}
-        <p class="small muted">За даними Meta${ads?.rate_usd ? `, у гривнях за курсом на кожен день: ${rateNote(ads)}` : ''}. «Нові в Direct» — люди, які вперше написали в Instagram бренду (CRM бачить переписки з 10 грудня 2026). Реклама тут лише відображається, CRM її не змінює.</p>`;
+        <p class="small muted">За даними Meta${ads?.rate_usd ? `, у гривнях за курсом на кожен день: ${rateNote(ads)}` : ''}. «Нові в Direct» — люди, які вперше написали в Instagram бренду (CRM бачить переписки з 10 грудня 2026). Second Flowers продає через Telegram, тому переписки для нього не рахуються. Реклама тут лише відображається, CRM її не змінює.</p>${monoHtml}`;
     // Оренда по днях: місячна сума з налаштувань (settings.rent_monthly) ділиться на дні місяця, записана в «Витратах» оренда тут не рахується
     const rentM = +(S.settings.rent_monthly?.amount) || 0, isRent = c => /оренд|аренд/i.test(c || '');
     let exps = (r.expense_cats || []), expTotal = +r.expenses || 0, rentDays = 0, rentShare = 0;
@@ -517,6 +540,28 @@ PAGES.dashboard = {
       exps = [{ cat: `Оренда: частка за ${rentDays} дн. (${money(rentM)} на місяць)`, amount: rentShare, rent: true }, ...exps.filter(e => !isRent(e.cat))];
       expTotal = expTotal - recorded + rentShare;
     }
+    // бухгалтер (постійна сума на місяць), комуналка й інтернет (вводяться щомісяця) — частка за дні періоду, як оренда
+    const share = monthShare(this.from, this.to), ym = this.to.slice(0, 7);
+    const fixed = S.settings.fixed_costs || {}, monthly = (S.settings.monthly_costs || {})[ym] || {};
+    const swap = (re, label, amount) => {
+      if (!(amount > 0)) return;
+      const recorded = exps.filter(e => re.test(e.cat || '')).reduce((a, e) => a + +e.amount, 0);
+      exps = [...exps.filter(e => !re.test(e.cat || '')), { cat: label, amount: r2(amount) }];
+      expTotal = expTotal - recorded + r2(amount);
+    };
+    swap(/бухгалт/i, `Бухгалтер: частка (${money(fixed.accountant)} на місяць)`, (+fixed.accountant || 0) * share);
+    // комуналка й інтернет: за місяць, у якому закінчується період; для іншого місяця беремо його власну суму
+    let util = 0, inet = 0;
+    for (let d = this.from; d <= this.to; d = addDays(d, 1)) { const mc = (S.settings.monthly_costs || {})[d.slice(0, 7)] || {}, dim = new Date(+d.slice(0, 4), +d.slice(5, 7), 0).getDate(); util += (+mc.utilities || 0) / dim; inet += (+mc.internet || 0) / dim; }
+    swap(/комунал|коммунал|світло|електроенерг/i, 'Комунальні послуги: частка за період', util);
+    swap(/інтернет|интернет/i, 'Інтернет: частка за період', inet);
+    const pay = await payrollCalc(this.from, this.to).catch(() => null);
+    if (!box.isConnected) return;
+    swap(/зарплат|аванс|ставк/i, 'Зарплата за ставками (розділ «Зарплата»)', pay?.total || 0);
+    const costForm = isManager() ? `<details style="margin-top:8px"><summary class="small">Бухгалтер, комуналка, інтернет</summary>
+      <div class="row" style="margin-top:6px"><label class="f" style="flex:1">Бухгалтер на місяць, ₴<input type="number" id="cst-acc" value="${fixed.accountant || ''}"></label></div>
+      <div class="row"><label class="f" style="flex:1">Комуналка за ${ym}, ₴<input type="number" id="cst-ut" value="${monthly.utilities || ''}" placeholder="Сума за місяць"></label><label class="f" style="flex:1">Інтернет за ${ym}, ₴<input type="number" id="cst-in" value="${monthly.internet || ''}" placeholder="Сума за місяць"></label></div>
+      <div class="row"><span class="sp"></span><button class="s" onclick="PAGES.dashboard.saveCosts('${ym}')">Зберегти</button></div></details>` : '';
     const rentForm = isManager() ? `<div class="row" style="margin-top:8px"><label class="f" style="flex:1">Оренда на місяць, ₴<input type="number" id="rentm" value="${rentM || ''}" placeholder="Сума за місяць"></label><button class="s" onclick="PAGES.dashboard.saveRent()">Зберегти</button></div>` : '';
     box.innerHTML = `<div class="grid g4">
         <div class="card kpi hero"><div class="v">${money(r.revenue)}</div><div class="l">Виручка всього</div></div>
@@ -527,7 +572,7 @@ PAGES.dashboard = {
         <div class="card kpi"><div class="v">${ads?.accounts ? money(adUah) : '—'}</div><div class="l">Реклама Meta${ads?.accounts ? ' (≈ у гривнях)' : ''}</div></div></div>
       <div class="grid g2" style="margin-top:12px">
         <div class="card"><h3>Витрати: оренда, зарплата та інше</h3>${exps.length ? `<table>${exps.map(e => `<tr><td>${esc(e.cat)}</td><td class="num">${money(e.amount)}</td></tr>`).join('')}<tr><td><b>Разом</b></td><td class="num"><b>${money(expTotal)}</b></td></tr></table>` : '<div class="muted">За цей період витрат у CRM немає</div>'}
-          <p class="small muted">З розділу «Фінанси → Витрати»${rentM ? '; оренда рахується по днях, а не в день оплати' : '. Вкажіть оренду на місяць, щоб бачити її частку щодня'}. Реклама Meta окремо праворуч.</p>${rentForm}</div>
+          <p class="small muted">З розділу «Фінанси → Витрати»${rentM ? '; оренда рахується по днях, а не в день оплати' : '. Вкажіть оренду на місяць, щоб бачити її частку щодня'}. Бухгалтер, комуналка й інтернет теж діляться по днях; зарплата — з розділу «Зарплата». Реклама Meta окремо праворуч.</p>${rentForm}${costForm}</div>
         <div class="card"><h3>Реклама Meta</h3>${adsHtml}</div>
       </div>`;
   },

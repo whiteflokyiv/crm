@@ -8,6 +8,7 @@ PAGES.stock = {
   tab: 'left', search: '', cat: '',
   async render(el) {
     const tabs = { left: 'Залишки', receipt: 'Прихід', writeoff: 'Списання', transfer: 'Переміщення', inventory: 'Інвентаризація', history: 'Історія' };
+    if (!seeCost()) { delete tabs.receipt; if (this.tab === 'receipt') this.tab = 'left'; }
     el.innerHTML = `<div class="page-head"><h1>Склад</h1>${S.shops.length > 1 ? `<span class="muted">${esc(shopName(S.shop))}</span>` : ''}</div><div class="tabs">${Object.entries(tabs).map(([k, v]) => `<button class="${this.tab === k ? 'on' : ''}" onclick="PAGES.stock.tab='${k}';route()">${v}</button>`).join('')}</div><div id="sb"></div>`;
     await this[this.tab]($('#sb', el));
   },
@@ -18,21 +19,26 @@ PAGES.stock = {
       const s = this.search.toLowerCase();
       const list = S.products.filter(p => p.is_active && p.kind !== 'service' && (!this.cat || p.category_id === this.cat) && (!s || p.name.toLowerCase().includes(s)) && (this.cat || s || st[p.id]));
       const val = list.reduce((a, p) => a + (st[p.id] || 0) * p.cost_price, 0);
-      $('#sl').innerHTML = `<div class="small muted" style="margin:6px 0">Позицій: ${list.length}. Собівартість залишку: <b>${money(val)}</b></div><div class="card tw"><table><tr><th style="width:46px"></th><th>Товар</th><th class="num">Залишок</th><th class="num">Собівартість</th><th class="num">Ціна</th><th class="num">Сума (собів.)</th></tr>
-        ${list.map(p => { const q = st[p.id] || 0; return `<tr class="click" onclick="PAGES.stock.card('${p.id}')"><td>${p.photo_url ? `<img class="thumb" src="${esc(p.photo_url)}" alt="" loading="lazy">` : noPhoto('thumb')}</td><td style="vertical-align:middle">${esc(p.name)}</td><td class="num">${q < (+p.min_stock || 0) || q < 0 ? `<span class="tag e">${qtyf(q)}</span>` : qtyf(q)} ${esc(p.unit)}</td><td class="num">${money(p.cost_price)}</td><td class="num">${money(p.sale_price)}</td><td class="num">${money(q * p.cost_price)}</td></tr>`; }).join('')}</table></div>`;
+      const c = seeCost();
+      $('#sl').innerHTML = `<div class="small muted" style="margin:6px 0">Позицій: ${list.length}.${c ? ` Собівартість залишку: <b>${money(val)}</b>` : ''}</div><div class="card tw"><table><tr><th style="width:46px"></th><th>Товар</th><th class="num">Залишок</th>${c ? '<th class="num">Собівартість</th>' : ''}<th class="num">Ціна</th>${c ? '<th class="num">Сума (собів.)</th>' : ''}</tr>
+        ${list.map(p => { const q = st[p.id] || 0; return `<tr class="click" onclick="PAGES.stock.card('${p.id}')"><td>${p.photo_url ? `<img class="thumb" src="${esc(p.photo_url)}" alt="" loading="lazy">` : noPhoto('thumb')}</td><td style="vertical-align:middle">${esc(p.name)}</td><td class="num">${q < (+p.min_stock || 0) || q < 0 ? `<span class="tag e">${qtyf(q)}</span>` : qtyf(q)} ${esc(p.unit)}</td>${c ? `<td class="num">${money(p.cost_price)}</td>` : ''}<td class="num">${money(p.sale_price)}</td>${c ? `<td class="num">${money(q * p.cost_price)}</td>` : ''}</tr>`; }).join('')}</table></div>`;
     };
     box.innerHTML = `<div class="row"><input class="sp" type="search" placeholder="Пошук товару…" value="${esc(this.search)}" oninput="PAGES.stock.search=this.value;PAGES.stock._d()"><select aria-label="Категорія" onchange="PAGES.stock.cat=this.value;PAGES.stock._d()">${opt(S.cats, this.cat, 'name', 'Усі категорії')}</select>
       <button onclick="PAGES.stock.exportLeft()">${ic('download', 'sm')} CSV</button></div><div id="sl"></div>`;
     this._d = draw; this._st = st; draw();
   },
-  exportLeft() { downloadCSV(`zalyshky-${localDate()}.csv`, [['Товар', 'Артикул', 'Залишок', 'Од.', 'Собівартість', 'Ціна'], ...S.products.filter(p => this._st[p.id]).map(p => [p.name, p.sku, this._st[p.id], p.unit, p.cost_price, p.sale_price])]); },
+  exportLeft() {
+    const c = seeCost();
+    downloadCSV(`zalyshky-${localDate()}.csv`, [['Товар', 'Артикул', 'Залишок', 'Од.', ...(c ? ['Собівартість'] : []), 'Ціна'], ...S.products.filter(p => this._st[p.id]).map(p => [p.name, p.sku, this._st[p.id], p.unit, ...(c ? [p.cost_price] : []), p.sale_price])]);
+  },
   async card(pid) {
     const p = prod(pid);
     const mv = await q(sb.from('stock_movements').select('*').eq('product_id', pid).eq('shop_id', S.shop).order('created_at', { ascending: false }).limit(100));
-    modal(p.name, `<div class="tw"><table><tr><th>Дата</th><th>Операція</th><th class="num">К-сть</th><th class="num">Собів.</th><th>Хто</th></tr>${mv.map(m => `<tr><td>${dt(m.created_at)}</td><td>${MOVE[m.type]}${m.note === 'Flora24' ? ' <span class="small muted">звірка з Flora24</span>' : ''}</td><td class="num">${+m.qty > 0 ? '+' : ''}${qtyf(m.qty)}</td><td class="num">${money(m.unit_cost)}</td><td class="small">${esc(staffName(m.user_id))}</td></tr>`).join('')}</table></div>
+    modal(p.name, `<div class="tw"><table><tr><th>Дата</th><th>Операція</th><th class="num">К-сть</th>${seeCost() ? '<th class="num">Собів.</th>' : ''}<th>Хто</th></tr>${mv.map(m => `<tr><td>${dt(m.created_at)}</td><td>${MOVE[m.type]}${m.note === 'Flora24' ? ' <span class="small muted">звірка з Flora24</span>' : ''}</td><td class="num">${+m.qty > 0 ? '+' : ''}${qtyf(m.qty)}</td>${seeCost() ? `<td class="num">${money(m.unit_cost)}</td>` : ''}<td class="small">${esc(staffName(m.user_id))}</td></tr>`).join('')}</table></div>
       <button style="margin-top:12px" onclick="PAGES.products.edit('${pid}')">${ic('pencil', 'sm')} Картка товару</button>`, { wide: true });
   },
   async receipt(box) {
+    if (!seeCost()) { box.innerHTML = '<div class="card empty">Прихід бачать власник і директор.</div>'; return; }
     const list = await q(sb.from('receipts').select('*, suppliers(name)').eq('shop_id', S.shop).order('created_at', { ascending: false }).limit(50));
     box.innerHTML = `<button class="p" onclick="PAGES.stock.newReceipt()">${ic('package-plus', 'sm')} Новий прихід</button>
       <div class="card tw" style="margin-top:10px"><table><tr><th>№</th><th>Дата</th><th>Постачальник</th><th>Валюта</th><th class="num">Сума, ₴</th></tr>
@@ -66,8 +72,8 @@ PAGES.stock = {
   async writeoff(box) {
     const list = await q(sb.from('writeoffs').select('*').eq('shop_id', S.shop).order('created_at', { ascending: false }).limit(50));
     box.innerHTML = `<button class="p" onclick="PAGES.stock.newWriteoff()">${ic('package-minus', 'sm')} Списання</button>
-      <div class="card tw" style="margin-top:10px"><table><tr><th>№</th><th>Дата</th><th>Причина</th><th>Хто</th><th class="num">Собівартість</th></tr>
-      ${list.map(r => `<tr class="click" onclick="PAGES.stock.showDoc('writeoff','${r.id}')"><td>${r.number}</td><td>${dt(r.created_at)}</td><td>${esc(r.reason)}${flTag(r)}<div class="small muted">${esc(r.note || '')}</div></td><td class="small">${esc(staffName(r.created_by))}</td><td class="num">${money(r.total_cost)}</td></tr>`).join('')}</table></div>`;
+      <div class="card tw" style="margin-top:10px"><table><tr><th>№</th><th>Дата</th><th>Причина</th><th>Хто</th>${seeCost() ? '<th class="num">Собівартість</th>' : ''}</tr>
+      ${list.map(r => `<tr class="click" onclick="PAGES.stock.showDoc('writeoff','${r.id}')"><td>${r.number}</td><td>${dt(r.created_at)}</td><td>${esc(r.reason)}${flTag(r)}<div class="small muted">${esc(r.note || '')}</div></td><td class="small">${esc(staffName(r.created_by))}</td>${seeCost() ? `<td class="num">${money(r.total_cost)}</td>` : ''}</tr>`).join('')}</table></div>`;
   },
   newWriteoff() {
     const m = modal('Списання', `<div class="form"><label class="f">Причина<select id="wr">${WREASONS.map(r => `<option>${r}</option>`).join('')}</select></label><label class="f">Коментар<input id="wn"></label></div>
@@ -98,8 +104,8 @@ PAGES.stock = {
   async inventory(box) {
     const list = await q(sb.from('inventories').select('*').eq('shop_id', S.shop).order('created_at', { ascending: false }).limit(30));
     box.innerHTML = `<div class="row"><button class="p" onclick="PAGES.stock.newInventory(false)">${ic('clipboard-check', 'sm')} Інвентаризація (вибірково)</button><button onclick="PAGES.stock.newInventory(true)">Повна (усі залишки)</button></div>
-      <div class="card tw" style="margin-top:10px"><table><tr><th>Дата</th><th>Хто</th><th>Коментар</th><th class="num">Різниця (собів.)</th></tr>
-      ${list.map(r => `<tr class="click" onclick="PAGES.stock.showDoc('inventory','${r.id}')"><td>${dt(r.created_at)}</td><td class="small">${esc(staffName(r.created_by))}</td><td>${esc(r.note || '')}</td><td class="num">${money(r.diff_cost)}</td></tr>`).join('')}</table></div>`;
+      <div class="card tw" style="margin-top:10px"><table><tr><th>Дата</th><th>Хто</th><th>Коментар</th>${seeCost() ? '<th class="num">Різниця (собів.)</th>' : ''}</tr>
+      ${list.map(r => `<tr class="click" onclick="PAGES.stock.showDoc('inventory','${r.id}')"><td>${dt(r.created_at)}</td><td class="small">${esc(staffName(r.created_by))}</td><td>${esc(r.note || '')}</td>${seeCost() ? `<td class="num">${money(r.diff_cost)}</td>` : ''}</tr>`).join('')}</table></div>`;
   },
   async newInventory(full) {
     const m = modal('Інвентаризація', `<p class="small muted">Вкажіть фактичну кількість. Різниця з обліковою буде скоригована.</p><label class="f">Коментар<input id="in"></label><div id="il" style="margin-top:8px"></div><button class="p" style="margin-top:8px" id="isv">Застосувати</button>`, { wide: true });
@@ -121,6 +127,8 @@ PAGES.stock = {
   },
   async showDoc(kind, id) {
     const T = { receipt: ['receipt_items', 'receipt_id', ['qty', 'unit_cost', 'unit_cost_uah']], writeoff: ['writeoff_items', 'writeoff_id', ['qty', 'unit_cost']], transfer: ['transfer_items', 'transfer_id', ['qty']], inventory: ['inventory_items', 'inventory_id', ['expected_qty', 'actual_qty', 'unit_cost']] }[kind];
+    if (kind === 'receipt' && !seeCost()) return;
+    if (!seeCost()) T[2] = T[2].filter(c => !c.startsWith('unit_cost'));
     const H = { qty: 'К-сть', unit_cost: kind === 'receipt' ? 'Ціна (валюта)' : 'Собів.', unit_cost_uah: 'Собів., ₴', expected_qty: 'Облік', actual_qty: 'Факт' };
     const rows = await q(sb.from(T[0]).select('*').eq(T[1], id));
     modal({ receipt: 'Прихід', writeoff: 'Списання', transfer: 'Переміщення', inventory: 'Інвентаризація' }[kind], rows.length ? `<div class="tw"><table><tr><th>Товар</th>${T[2].map(c => `<th class="num">${H[c]}</th>`).join('')}</tr>${rows.map(r => `<tr><td>${esc(prod(r.product_id)?.name || '')}</td>${T[2].map(c => `<td class="num">${qtyf(r[c])}</td>`).join('')}</tr>`).join('')}</table></div>` : '<div class="empty">У цьому документі немає позицій, які є серед товарів CRM.</div>', { wide: true });
@@ -165,8 +173,9 @@ PAGES.products = {
     const left = p => { if (p.kind === 'service') return '<span class="small muted">послуга</span>';
       const q = st[p.id] || 0, u = esc(p.unit || '');
       return q > 0 ? `<span class="tag stk ${q < (+p.min_stock || 0) ? 'w' : ''}" ${q < (+p.min_stock || 0) ? 'title="Менше за мінімальний залишок"' : ''}>${qtyf(q)} ${u}</span>` : q < 0 ? `<span class="tag e">${qtyf(q)} ${u}</span>` : '<span class="tag g">немає</span>'; };
-    const row = p => `<tr class="click" onclick="PAGES.products.edit('${p.id}')" style="${p.is_active ? '' : 'opacity:.5'}"><td>${p.photo_url ? `<img class="thumb" src="${esc(p.photo_url)}" alt="" loading="lazy">` : noPhoto('thumb')}</td><td>${esc(p.name)}<div class="small muted">${esc(p.sku || '')} ${KIND[p.kind]}</div></td><td>${left(p)}</td><td>${esc(S.cats.find(c => c.id === p.category_id)?.name || '')}</td><td class="num">${money(p.cost_price)}</td><td class="num">${money(p.sale_price)}</td><td class="num">${+p.cost_price ? Math.round((p.sale_price / p.cost_price - 1) * 100) + '%' : '—'}</td><td>${p.show_in_store ? ic('check', 'sm') : ''}</td></tr>`;
-    const head = '<tr><th></th><th>Назва</th><th>Залишок</th><th>Категорія</th><th class="num">Собівартість</th><th class="num">Ціна</th><th class="num">Націнка</th><th>Вітрина</th></tr>';
+    const sc = seeCost();
+    const row = p => `<tr class="click" onclick="PAGES.products.edit('${p.id}')" style="${p.is_active ? '' : 'opacity:.5'}"><td>${p.photo_url ? `<img class="thumb" src="${esc(p.photo_url)}" alt="" loading="lazy">` : noPhoto('thumb')}</td><td>${esc(p.name)}<div class="small muted">${esc(p.sku || '')} ${KIND[p.kind]}</div></td><td>${left(p)}</td><td>${esc(S.cats.find(c => c.id === p.category_id)?.name || '')}</td>${sc ? `<td class="num">${money(p.cost_price)}</td>` : ''}<td class="num">${money(p.sale_price)}</td>${sc ? `<td class="num">${+p.cost_price ? Math.round((p.sale_price / p.cost_price - 1) * 100) + '%' : '—'}</td>` : ''}<td>${p.show_in_store ? ic('check', 'sm') : ''}</td></tr>`;
+    const head = `<tr><th></th><th>Назва</th><th>Залишок</th><th>Категорія</th>${sc ? '<th class="num">Собівартість</th>' : ''}<th class="num">Ціна</th>${sc ? '<th class="num">Націнка</th>' : ''}<th>Вітрина</th></tr>`;
     $('#pl').innerHTML = list.length
       ? PGROUPS.map(([k, name, hint]) => { const part = list.filter(p => pgroup(p) === k); if (!part.length) return '';
           return `<h3 class="pgh">${name} <span class="muted">${part.length}</span>${hint ? `<small class="muted">${hint}</small>` : ''}</h3><div class="card tw"><table>${head}${part.map(row).join('')}</table></div>`; }).join('')
@@ -180,7 +189,7 @@ PAGES.products = {
       <label class="f">Категорія<select name="category_id">${opt(S.cats, p.category_id, 'name', '—')}</select></label>
       <label class="f">Тип<select name="kind">${optKV(KIND, p.kind)}</select></label>
       <label class="f">Одиниця<input name="unit" value="${esc(p.unit)}"></label>
-      <label class="f">Собівартість, ₴<input name="cost_price" type="number" step="0.01" value="${p.cost_price}"></label>
+      ${seeCost() ? `<label class="f">Собівартість, ₴<input name="cost_price" type="number" step="0.01" value="${p.cost_price}"></label>` : ''}
       <label class="f">Ціна продажу, ₴<input name="sale_price" type="number" step="0.01" value="${p.sale_price}"></label>
       <label class="f">Мін. залишок<input name="min_stock" type="number" step="any" value="${p.min_stock}"></label>
       <label class="f">Штрихкод<input name="barcode" value="${esc(p.barcode || '')}"></label>
@@ -195,6 +204,7 @@ PAGES.products = {
       const f = formData($('#pf', m.el)); f.description = $('#pd', m.el).value;
       if (!f.name) return toast('Вкажіть назву', 'err');
       ['cost_price', 'sale_price', 'min_stock'].forEach(k => f[k] = num(f[k]));
+      if (!seeCost()) delete f.cost_price;            // флорист собівартість не бачить і не змінює
       f.category_id = f.category_id || null; f.photo_url = photo || null;
       const row = id ? await q(sb.from('products').update(f).eq('id', id).select().single()) : await q(sb.from('products').insert(f).select().single());
       await App.reloadProducts(); m.close(); toast('Збережено');
@@ -214,7 +224,7 @@ PAGES.bouquets = {
       <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(210px,1fr))">${rows.map(b => `<div class="card" style="padding:12px">
         ${b.photo_url ? `<img src="${esc(b.photo_url)}" alt="" loading="lazy" style="width:100%;height:190px;object-fit:cover;border-radius:10px;margin-bottom:8px">` : ''}
         <div class="row"><b class="sp">${esc(b.name)}</b>${b.external_ref ? '<span class="tag g">Flora24</span>' : ''}${b.show_in_store ? '<span class="tag">сайт</span>' : ''}</div>
-        <div class="row"><span class="total" style="font-size:18px">${money(b.price)}</span><span class="sp"></span><span class="small muted">собів. ${money(b.cost)}</span></div>
+        <div class="row"><span class="total" style="font-size:18px">${money(b.price)}</span><span class="sp"></span>${seeCost() ? `<span class="small muted">собів. ${money(b.cost)}</span>` : ''}</div>
         <div class="small muted">${b.bouquet_items.map(i => `${esc(prod(i.product_id)?.name || '')} ×${qtyf(i.qty)}`).join(', ')}</div>
         <div class="small">${b.status === 'reserved' ? '<span class="tag w">резерв</span>' : ''} ${b.status === 'showcase' || b.status === 'reserved' ? `<span class="${age(b) >= 3 ? 'tag e' : 'muted'}">${age(b)} дн. на вітрині</span>` : `<span class="tag g">${{ sold: 'продано', writeoff: 'списано', disassembled: 'розібрано' }[b.status]}</span>`}</div>
         ${['showcase', 'reserved'].includes(b.status) && !b.external_ref ? `<div class="row" style="margin-top:8px"><button class="s i" aria-label="Редагувати" onclick="PAGES.bouquets.edit('${b.id}')">${ic('pencil', 'sm')}</button><button class="s" onclick="PAGES.bouquets.close('${b.id}',true)">Розібрати</button><button class="s d" onclick="PAGES.bouquets.close('${b.id}',false)">Списати</button></div>` : ''}
@@ -229,7 +239,7 @@ PAGES.bouquets = {
     const le = new LineEditor($('#bl', m.el), { cols: ['qty'], shop: S.shop, onChange: () => {
       const c = le.lines.reduce((a, l) => a + num(l.qty) * (prod(l.product_id)?.cost_price || 0), 0);
       const s = le.lines.reduce((a, l) => a + num(l.qty) * (prod(l.product_id)?.sale_price || 0), 0);
-      $('#bt', m.el).innerHTML = `Собівартість ${money(c)}, за прайсом ${money(s)} <button class="s" id="bpp">Поставити цю ціну</button>`;
+      $('#bt', m.el).innerHTML = `${seeCost() ? `Собівартість ${money(c)}, з` : 'З'}а прайсом ${money(s)} <button class="s" id="bpp">Поставити цю ціну</button>`;
       $('#bpp', m.el).onclick = () => $('#bp', m.el).value = r2(s);
     } });
     $('#bph', m.el).onchange = async e => { if (e.target.files[0]) { $('#bphs', m.el).textContent = 'завантаження…'; photo = await uploadPhoto(e.target.files[0], 'bouquets'); $('#bphs', m.el).textContent = 'фото додано'; } };

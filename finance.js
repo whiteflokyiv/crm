@@ -17,8 +17,8 @@ PAGES.finance = {
     catch { tot = { revenue: ok.reduce((a, r) => a + +r.total, 0), cost: ok.reduce((a, r) => a + +r.cost_total, 0), checks: ok.length, no_cost: 0 }; }
     const rev = +tot.revenue, checks = +tot.checks, pf = profitOf(tot), gross = pf.gross;
     box.innerHTML = `<div class="grid g4"><div class="card kpi hero"><div class="v">${money(rev)}</div><div class="l">Виручка всього</div></div>${tot.by_channel ? secondCards(tot) : ''}<div class="card kpi"><div class="v">${checks}</div><div class="l">Чеків, середній ${money(checks ? rev / checks : 0)}</div></div>
-      <div class="card kpi"><div class="v">${gross == null ? '—' : (pf.partial ? '≈ ' : '') + money(gross)}</div><div class="l">${gross == null ? 'Валовий прибуток: собівартість невідома' : `Валовий прибуток${pf.partial ? ', оцінка' : ''}${pf.margin != null && rev ? ` (${Math.round(100 * pf.margin)}%)` : ''}`}</div></div></div>
-      ${pf.note ? `<div class="note" style="margin-top:10px">${pf.note}</div>` : ''}
+      ${seeCost() ? `<div class="card kpi"><div class="v">${gross == null ? '—' : (pf.partial ? '≈ ' : '') + money(gross)}</div><div class="l">${gross == null ? 'Валовий прибуток: собівартість невідома' : `Валовий прибуток${pf.partial ? ', оцінка' : ''}${pf.margin != null && rev ? ` (${Math.round(100 * pf.margin)}%)` : ''}`}</div></div>` : ''}</div>
+      ${pf.note && seeCost() ? `<div class="note" style="margin-top:10px">${pf.note}</div>` : ''}
       ${rows.length >= 4000 ? '<div class="note" style="margin-top:10px">У списку нижче — останні 4000 продажів за період. Підсумки вгорі пораховано за весь період повністю.</div>' : ''}
       ${rows.length ? `<div class="card tw" style="margin-top:12px"><table><tr><th>№</th><th>Час</th><th>Позиції</th><th>Клієнт і канал</th><th>Оплата</th><th>Хто</th><th class="num">Сума</th><th></th></tr>
       ${rows.map(s => `<tr style="${s.status === 'refunded' ? 'opacity:.55' : ''}"><td><b>${s.number}</b>${s.external_ref ? `<div class="small muted">${esc(s.external_ref)}</div>` : ''}</td><td class="small" style="white-space:nowrap">${dt(s.created_at)}</td><td class="small">${s.sale_items.map(i => `${esc(i.name)} × ${qtyf(i.qty)}`).join(', ')}</td>
@@ -43,11 +43,15 @@ PAGES.finance = {
         ${fees ? `<p class="small muted">Комісія банку за оплати за посиланням: ${money(fees)}.</p>` : ''}</div></div>`;
   },
   async expenses(box) {
-    const [rows, cats] = await Promise.all([
+    let [rows, cats] = await Promise.all([
       qAll(() => sb.from('expenses').select('*').eq('shop_id', S.shop).gte('date', this.from).lte('date', this.to).order('date', { ascending: false }).order('id')),
       q(sb.from('expense_categories').select('*').order('name')),
     ]);
     const isPo = e => cats.find(c => c.id === e.category_id)?.is_payout;
+    // закупівлю квітів і товару бачать лише власник і директор
+    const isBuy = e => /закуп|постачальн|поставщ/i.test(cats.find(c => c.id === e.category_id)?.name || '');
+    const hidBuy = seeCost() ? 0 : rows.filter(isBuy).length;
+    if (hidBuy) rows = rows.filter(e => !isBuy(e));
     const total = rows.reduce((a, e) => a + +e.amount, 0), payout = rows.filter(isPo).reduce((a, e) => a + +e.amount, 0);
     box.innerHTML = `<div class="card"><div class="form">
       <label class="f">Категорія<select id="ec">${opt(cats, '')}</select></label><label class="f">Сума<input id="ea" type="number"></label>
@@ -55,7 +59,7 @@ PAGES.finance = {
       <label class="f">Коментар<input id="en"></label></div><button class="p" style="margin-top:12px" id="eadd">${ic('plus', 'sm')} Додати витрату</button></div>
       <div class="card tw" style="margin-top:10px"><table><tr><th>Дата</th><th>Категорія</th><th>Коментар</th><th>Спосіб</th><th class="num">Сума</th><th></th></tr>
       ${rows.map(e => { const c = cats.find(c => c.id === e.category_id); return `<tr><td style="white-space:nowrap">${dd(e.date)}</td><td>${esc(c?.name || '')}${c?.is_payout ? ' <span class="tag g">не витрата</span>' : ''}</td><td>${esc(e.note || '')}</td><td>${PAY[e.method] || ''}</td><td class="num">${money(e.amount)}</td><td class="num">${e.external_ref ? '<span class="tag g">Flora24</span>' : `<button class="s i d" aria-label="Видалити" onclick="PAGES.finance.delExp('${e.id}')">${ic('trash-2', 'sm')}</button>`}</td></tr>`; }).join('')}
-      <tr><td colspan="4"><b>Витрати разом</b>${payout ? `<div class="small muted">ще ${money(payout)} — не витрати (видача власникам, списання, враховані документами)</div>` : ''}</td><td class="num"><b>${money(total - payout)}</b></td><td></td></tr></table></div>`;
+      <tr><td colspan="4"><b>Витрати разом</b>${payout ? `<div class="small muted">ще ${money(payout)} — не витрати (видача власникам, списання, враховані документами)</div>` : ''}</td><td class="num"><b>${money(total - payout)}</b></td><td></td></tr></table></div>${hidBuy ? `<p class="small muted">Закупівлі (${hidBuy}) бачать власник і директор.</p>` : ''}`;
     $('#eadd').onclick = async () => {
       if (!num($('#ea').value)) return toast('Вкажіть суму', 'err');
       await q(sb.from('expenses').insert({ shop_id: S.shop, category_id: $('#ec').value || null, amount: num($('#ea').value), date: $('#ed').value, method: $('#em').value, note: $('#en').value, created_by: S.user.id }));

@@ -4,7 +4,10 @@
 //
 // Секрети функції:
 //   META_TOKEN  — токен системного користувача Meta Business з правом ads_read на рекламні акаунти;
-//   MINFIN_KEY  — (необов'язково) ключ API minfin.com.ua для курсу міжбанку на старі дати.
+//   MINFIN_KEY  — (необов'язково) ключ API minfin.com.ua для курсу міжбанку на старі дати;
+//   MONO_TOKEN  — (необов'язково) особистий токен Монобанку (api.monobank.ua, лише читання виписки):
+//                 CRM бере з виписки гривневих карток списання Facebook / Meta і показує, скільки реально
+//                 списано в гривнях і за яким курсом. Гроші цим токеном рухати неможливо.
 // Які акаунти до якого бренду: налаштування settings.key = 'meta_ads' ({ accounts: [{ id: 'act_…', brand: '…' }] }),
 // якщо їх немає — список за замовчуванням нижче.
 //
@@ -13,7 +16,8 @@
 //   2) якщо на день курсу Монобанку немає — середнє між найближчими днями, на які він є (до 7 днів);
 //   3) якщо поруч теж немає — міжбанк «Продаж» з minfin.com.ua на цей день (потрібен MINFIN_KEY);
 //   4) якщо й цього немає — офіційний курс НБУ на цей день.
-// Виклик з заголовком x-poll-key (pg_cron) лише записує поточний курс Монобанку в fx_rates.
+// Виклик з заголовком x-poll-key (pg_cron) записує поточний курс Монобанку в fx_rates
+// і, якщо є MONO_TOKEN, забирає з виписки Монобанку нові списання Facebook (таблиця ad_charges).
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const GRAPH = 'https://graph.facebook.com/v21.0';
@@ -32,7 +36,11 @@ const STATUS: Record<number, { label: string; pay?: boolean; off?: boolean }> = 
 // переписки, які Meta зараховує рекламі (людина написала в Direct / Messenger після реклами, вікно 7 днів)
 const CONV_ACTION = 'onsite_conversion.messaging_conversation_started_7d';
 const MONO_CODES: Record<number, string> = { 840: 'USD', 978: 'EUR' };
-const MAX_MINFIN_DAYS = 40;     // скільки днів за один запит можна взяти з minfin, решта — НБУ
+const MAX_MINFIN_DAYS = 40;
+const MONO_API = 'https://api.monobank.ua';
+const MONO_CCY: Record<number, string> = { 980: 'UAH', 840: 'USD', 978: 'EUR' };
+// списання за рекламу Meta у виписці картки: «Facebk *…», «Facebook», «Meta Platforms»
+const isMetaCharge = (d: string) => /facebk|facebook|meta\s*platforms|^meta\b|fb\.me\/ads/i.test(d || '');     // скільки днів за один запит можна взяти з minfin, решта — НБУ
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-poll-key' };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, 'Content-Type': 'application/json' } });
@@ -151,6 +159,53 @@ async function resolveRates(admin: Admin, ccy: string, days: string[], liveToday
   return res;
 }
 
+// Один крок синхронізації виписки Монобанку (ліміт банку — 1 запит на хвилину):
+// спершу список гривневих рахунків (раз на тиждень), далі по черзі виписка одного рахунку за 31 день.
+// Зберігає лише списання і повернення Facebook / Meta. Стан — settings.mono_sync.
+async function monoSyncStep(admin: Admin, token: string): Promise<Record<string, unknown>> {
+  const { data: row } = await admin.from('settings').select('value').eq('key', 'mono_sync').maybeSingle();
+  // deno-lint-ignore no-explicit-any
+  const st: any = row?.value || {};
+  const now = Date.now();
+  const save = async (extra: Record<string, unknown> = {}) => {
+    Object.assign(st, extra, { at: new Date().toISOString() });
+    await admin.from('settings').upsert({ key: 'mono_sync', value: st });
+    return st;
+  };
+  if (st.at && now - Date.parse(st.at) < 62000) return { skipped: 'rate_limit' };
+  const hdr = { headers: { 'X-Token': token } };
+  if (!Array.isArray(st.accounts) || !st.accounts.length || !st.accounts_at || now - Date.parse(st.accounts_at) > 7 * 86400e3) {
+    const r = await fetch(MONO_API + '/personal/client-info', hdr);
+    if (!r.ok) return await save({ error: r.status === 403 || r.status === 401 ? 'Монобанк не прийняв токен' : `Монобанк: помилка ${r.status}` });
+    const ci = await r.json().catch(() => ({}));
+    const accounts = (ci.accounts || []).filter((a: { currencyCode: number }) => a.currencyCode === 980)
+      .map((a: { id: string; type: string; maskedPan?: string[] }) => ({ id: a.id, type: a.type, pan: (a.maskedPan || [])[0] || '' }));
+    return await save({ accounts, accounts_at: new Date().toISOString(), i: 0, error: accounts.length ? null : 'У Монобанку немає гривневих рахунків' });
+  }
+  const i = (Number(st.i) || 0) % st.accounts.length, acc = st.accounts[i];
+  const to = Math.floor(now / 1000), from = to - 31 * 86400 + 60;
+  const until = Number(acc.until) > from + 3600 ? Number(acc.until) : to;
+  const r = await fetch(`${MONO_API}/personal/statement/${acc.id}/${from}/${until}`, hdr);
+  if (!r.ok) return await save({ error: r.status === 429 ? null : `Виписка Монобанку: помилка ${r.status}` });
+  const list = await r.json().catch(() => []);
+  const items = Array.isArray(list) ? list : [];
+  const rows = items.filter((x: { description: string }) => isMetaCharge(x.description)).map((x: { id: string; time: number; amount: number; operationAmount: number; currencyCode: number; description: string }) => ({
+    id: String(x.id), at: new Date(x.time * 1000).toISOString(),
+    day: new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv' }).format(new Date(x.time * 1000)),
+    amount_uah: -Number(x.amount) / 100, op_amount: -Number(x.operationAmount) / 100,
+    op_ccy: MONO_CCY[x.currencyCode] || String(x.currencyCode), description: String(x.description || '').slice(0, 120), account: acc.pan,
+  }));
+  if (rows.length) {
+    const { error } = await admin.from('ad_charges').upsert(rows, { onConflict: 'id' });
+    if (error) return await save({ error: 'Таблиця ad_charges: ' + error.message });
+  }
+  // 500 рядків — це межа однієї відповіді: наступного разу дочитуємо цей самий рахунок раніше
+  if (items.length >= 500) acc.until = Math.min(...items.map((x: { time: number }) => x.time)) - 1;
+  else { delete acc.until; st.i = i + 1; }
+  st.synced = { ...(st.synced || {}), [acc.id]: new Date().toISOString() };
+  return await save({ error: null, last_found: rows.length });
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
@@ -162,7 +217,10 @@ Deno.serve(async (req) => {
     if (pollKey) {
       const { data: ok } = await admin.rpc('check_poll_key', { k: pollKey });
       if (!ok) return json({ error: 'bad key' }, 403);
-      return json({ saved: await saveMonoToday(admin), day: kyivToday() });
+      const saved = await saveMonoToday(admin);
+      const mt = Deno.env.get('MONO_TOKEN');
+      const mono = mt ? await monoSyncStep(admin, mt).then(x => ({ ok: !x.error, found: x.last_found ?? null })).catch(() => ({ ok: false })) : null;
+      return json({ saved, mono, day: kyivToday() });
     }
 
     const userClient = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } } });
@@ -228,7 +286,10 @@ Deno.serve(async (req) => {
 
     // курси на всі дні з витратами, по кожній валюті
     const need: Record<string, Set<string>> = {};
-    for (const x of raw) if (!('error' in x) || !x.error) for (const d of (x as any).days) if (d.spend > 0) (need[(x as any).acc.currency] ||= new Set()).add(d.day);
+    for (const x of raw) if (!('error' in x) || !x.error) {
+      for (const d of (x as any).days) if (d.spend > 0) (need[(x as any).acc.currency] ||= new Set()).add(d.day);
+      if (Number((x as any).acc.balance) > 0) (need[(x as any).acc.currency] ||= new Set()).add(today);
+    }
     const rates: Record<string, Record<string, RateInfo>> = {};
     for (const [ccy, set] of Object.entries(need)) rates[ccy] = await resolveRates(admin, ccy, [...set], live[ccy]);
 
@@ -258,14 +319,34 @@ Deno.serve(async (req) => {
         conversations: conv,
         active_campaigns: active, state, status: capOut ? 'Вичерпано ліміт витрат' : status.label,
         cap_left: capLeft, prepay: !!acc.is_prepay_account,
+        // борг до оплати (Meta віддає balance у центах валюти акаунта)
+        debt: Number(acc.balance) > 0 ? Math.round(Number(acc.balance)) / 100 : 0,
+        debt_uah: Number(acc.balance) > 0 && rates[acc.currency]?.[today] ? Math.round(Number(acc.balance) * rates[acc.currency][today].rate) / 100 : null,
       };
     });
     // середній курс USD за період (зважений на витрати) і з чого він складений
     const usd = rows.filter((r: any) => r.currency === 'USD' && r.spend_uah != null);
     const usdSpend = usd.reduce((s: number, r: any) => s + r.spend, 0), usdUah = usd.reduce((s: number, r: any) => s + r.spend_uah, 0);
     const todayUsd = rates.USD?.[today]?.rate ?? null;
+    // реальні списання Facebook з карток Монобанку за період (якщо підключено MONO_TOKEN)
+    let mono: Record<string, unknown> = { connected: false };
+    const mt = Deno.env.get('MONO_TOKEN');
+    if (mt) {
+      const step = await monoSyncStep(admin, mt).catch(e => ({ error: String((e as Error).message || e) }));
+      const { data: ms } = await admin.from('settings').select('value').eq('key', 'mono_sync').maybeSingle();
+      const { data: ch, error: chErr } = await admin.from('ad_charges').select('at,day,amount_uah,op_amount,op_ccy,account').gte('day', from).lte('day', to).order('at');
+      const list = (ch || []).map((c: any) => ({ ...c, amount_uah: Number(c.amount_uah), op_amount: Number(c.op_amount), rate: c.op_ccy !== 'UAH' && Number(c.op_amount) ? r4(Number(c.amount_uah) / Number(c.op_amount)) : null }));
+      const fx = list.filter((c: any) => c.op_ccy === 'USD');
+      const usdSum = fx.reduce((s: number, c: any) => s + c.op_amount, 0), uahSum = fx.reduce((s: number, c: any) => s + c.amount_uah, 0);
+      mono = {
+        connected: true, error: ms?.value?.error || (step as any)?.error || (chErr ? chErr.message : null),
+        accounts: (ms?.value?.accounts || []).length, synced: ms?.value?.synced || {},
+        charges: list, total_uah: Math.round(list.reduce((s: number, c: any) => s + c.amount_uah, 0) * 100) / 100,
+        total_usd: Math.round(usdSum * 100) / 100, rate_usd: usdSum ? r4(uahSum / usdSum) : null,
+      };
+    }
     return json({
-      from, to, accounts: rows, at: new Date().toISOString(),
+      from, to, accounts: rows, at: new Date().toISOString(), mono,
       rate_usd: usdSpend > 0 ? r4(usdUah / usdSpend) : todayUsd,
       rate_sources: sources,
       rate_source: sources.nbu || sources.interbank || sources.mono_avg ? 'mixed' : 'mono',

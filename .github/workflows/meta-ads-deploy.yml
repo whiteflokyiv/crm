@@ -1,6 +1,7 @@
 # Викладає функцію реклами Meta (supabase/functions/meta-ads) у Supabase і записує їй токен Meta.
 # Потрібні секрети репозиторію: SUPABASE_ACCESS_TOKEN (Supabase → Account → Access Tokens) і META_TOKEN (токен Meta з правом ads_read).
-# Необов'язково: MINFIN_KEY (ключ API minfin.com.ua) — курс міжбанку на старі дати, коли курсу Монобанку немає.
+# Необов'язково: MINFIN_KEY (ключ API minfin.com.ua) — курс міжбанку на старі дати, коли курсу Монобанку немає;
+#                MONO_TOKEN (особистий токен api.monobank.ua) — реальні списання Facebook з картки Монобанку.
 # Запуск: вручну (Actions → Meta ads deploy → Run workflow) або сам після зміни коду функції чи цього файлу.
 name: Meta ads deploy
 on:
@@ -17,6 +18,7 @@ jobs:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       META_TOKEN: ${{ secrets.META_TOKEN }}
       MINFIN_KEY: ${{ secrets.MINFIN_KEY }}
+      MONO_TOKEN: ${{ secrets.MONO_TOKEN }}
       PROJECT_REF: pbmnwhuxtjwnbchemtml
     steps:
       - uses: actions/checkout@v4
@@ -33,6 +35,9 @@ jobs:
       - name: Ключ Minfin у Supabase
         if: env.SKIP != '1' && env.MINFIN_KEY != ''
         run: supabase secrets set MINFIN_KEY="$MINFIN_KEY" --project-ref "$PROJECT_REF" --yes > /dev/null && echo "MINFIN_KEY записано"
+      - name: Токен Монобанку у Supabase
+        if: env.SKIP != '1' && env.MONO_TOKEN != ''
+        run: supabase secrets set MONO_TOKEN="$MONO_TOKEN" --project-ref "$PROJECT_REF" --yes > /dev/null && echo "MONO_TOKEN записано"
       - name: Викласти функцію meta-ads
         if: env.SKIP != '1'
         run: supabase functions deploy meta-ads --project-ref "$PROJECT_REF" --use-api --no-verify-jwt --yes

@@ -1,0 +1,52 @@
+# Застосовує SQL-файли з папки migrations/ до бази Supabase (через Management API).
+# Запускається сам, коли в main змінюється файл у migrations/ (лише змінені файли),
+# або вручну: Actions → DB migrate → Run workflow (з назвою файлу).
+# Потрібен секрет SUPABASE_ACCESS_TOKEN (той самий, що для Meta ads deploy).
+# У журнал пишеться лише стан запиту, без даних з бази (репозиторій публічний).
+name: DB migrate
+on:
+  workflow_dispatch:
+    inputs:
+      file:
+        description: 'Файл з папки migrations/, напр. 2026-12-12-zarplata-vytraty.sql'
+        required: true
+  push:
+    branches: [main]
+    paths: ['migrations/**.sql']
+permissions: { contents: read }
+concurrency: { group: db-migrate, cancel-in-progress: false }
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      PROJECT_REF: pbmnwhuxtjwnbchemtml
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 50 }
+      - name: Які файли застосувати
+        env:
+          BEFORE: ${{ github.event.before }}
+          INPUT_FILE: ${{ github.event.inputs.file }}
+        run: |
+          if [ -n "$INPUT_FILE" ]; then
+            f="migrations/$(basename "$INPUT_FILE")"; [ -f "$f" ] || { echo "Немає файлу $f"; exit 1; }; echo "$f" > files.txt
+          elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE" 2>/dev/null; then
+            git diff --name-only --diff-filter=AM "$BEFORE" "$GITHUB_SHA" -- 'migrations/*.sql' | sort > files.txt
+          else
+            git show --name-only --diff-filter=AM --format= "$GITHUB_SHA" -- 'migrations/*.sql' | sort > files.txt
+          fi
+          echo "Файли:"; cat files.txt
+      - name: Застосувати SQL
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then echo "Немає секрету SUPABASE_ACCESS_TOKEN"; exit 1; fi
+          while read -r f; do
+            [ -n "$f" ] || continue
+            jq -Rs '{query: .}' "$f" > body.json
+            code=$(curl -sS -o out.json -w '%{http_code}' -X POST "https://api.supabase.com/v1/projects/$PROJECT_REF/database/query" \
+              -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H 'Content-Type: application/json' --data @body.json)
+            if [ "$code" -ge 200 ] && [ "$code" -lt 300 ]; then echo "OK: $f"
+            else echo "Помилка $code у $f: $(jq -r '.message // .error // "без опису"' out.json 2>/dev/null | head -c 500)"; exit 1; fi
+          done < files.txt
+          rm -f out.json body.json
