@@ -2,10 +2,10 @@
    Flora24 не передає, хто продавав, тому зміни відмічаються тут вручну:
    - флористи (% від букетів): ставка за зміну + % від букетів, які вони зробили: у Flora24 на продажі ставлять позначку з ім'ям
      флориста; букети без позначки можна вписати вручну на зміні;
-   - адміністратори (% від каси): ставка за зміну + % від виручки магазину за день без Second Flowers;
+   - адміністратори: ставка за зміну + % від замовлень, які вони прийняли (позначка з ім'ям адміністратора у Flora24);
    - директор: оклад і доплати на місяць (частка за дні періоду) + % від продажів Second Flowers;
    - бонуси за Б/У та інші доплати чи утримання вносяться вручну за період. */
-const PAY_BASE = { bouquets: 'від букетів', cash: 'від каси', none: 'без відсотка' };
+const PAY_BASE = { bouquets: 'від букетів', cash: 'від прийнятих замовлень', none: 'без відсотка' };
 const PAY_ROLE = { florist: 'Флорист', admin: 'Адміністратор', director: 'Директор', other: 'Інше' };
 
 // частка місяця за дні періоду; цілий календарний місяць = рівно 1
@@ -33,7 +33,6 @@ async function payrollCalc(from, to) {
   ]);
   if (st.error || sh.error) return null;
   const B = {}; (base.data || []).forEach(x => { (B[x.day] ||= {})[x.shop_id] = x; });
-  const dayCash = (day, shop) => +(B[day]?.[shop]?.cash) || 0;
   const second = (base.data || []).reduce((a, x) => a + (+x.second || 0), 0);
   const share = monthShare(from, to);
   const shifts = sh.data || [], adjs = adj.data || [], marked = mk.data || [];
@@ -45,7 +44,7 @@ async function payrollCalc(from, to) {
     const markBq = r2(mine.reduce((a, m) => a + (+m.bouquets || 0), 0)), markSum = r2(mine.reduce((a, m) => a + (+m.total || 0), 0));
     const manualBq = my.reduce((a, x) => a + (+x.bouquets_sum || 0), 0);
     const pctBase = s.pct_base === 'bouquets' ? markBq + manualBq
-      : s.pct_base === 'cash' ? my.reduce((a, x) => a + (x.cash_sum != null ? +x.cash_sum : dayCash(x.day, x.shop_id)), 0) : 0;
+      : s.pct_base === 'cash' ? markSum + my.reduce((a, x) => a + (+x.cash_sum || 0), 0) : 0;
     const pctPay = r2(pctBase * (+s.pct || 0) / 100);
     const monthlyPay = r2((+s.monthly || 0) * share);
     const extras = (s.extras || []).map(e => ({ name: e.name, amount: r2((+e.amount || 0) * share) }));
@@ -76,7 +75,7 @@ PAGES.payroll = {
       x.n ? `${x.n} зм. × ${money(x.s.shift_rate)}` : '',
       x.s.pct_base !== 'none' && +x.s.pct ? `${x.s.pct}% ${PAY_BASE[x.s.pct_base]} ${money(x.pctBase)}` : '',
       x.s.pct_base === 'bouquets' ? `букети з позначкою: ${x.marks} на ${money(x.markBq)}${x.manualBq ? `, вручну ${money(x.manualBq)}` : ''}` : '',
-      x.s.pct_base === 'cash' && x.marks ? `прийняв замовлень: ${x.marks} на ${money(x.markSum)}` : '',
+      x.s.pct_base === 'cash' ? `прийняв замовлень з позначкою: ${x.marks} на ${money(x.markSum)}` : '',
       +x.s.monthly ? `оклад ${money(x.s.monthly)}/міс` : '',
       ...x.extras.map(e => esc(e.name)),
       +x.s.second_pct ? `${x.s.second_pct}% від Second ${money(c.second)}` : '',
@@ -89,7 +88,7 @@ PAGES.payroll = {
       <div class="card" style="margin-top:12px"><div class="tw"><table><tr><th>Працівник</th><th class="num">Ставки</th><th class="num">Відсоток</th><th class="num">Оклад і доплати</th><th class="num">Second</th><th class="num">Бонуси</th><th class="num">Разом</th></tr>
         ${c.rows.map(x => `<tr><td><b>${esc(x.s.name)}</b> <span class="small muted">${PAY_ROLE[x.s.role] || ''}</span><div class="small muted">${detail(x)}</div></td><td class="num">${x.shiftPay ? money(x.shiftPay) : '—'}</td><td class="num">${x.pctPay ? money(x.pctPay) : '—'}</td><td class="num">${x.monthlyPay + x.extrasPay ? money(x.monthlyPay + x.extrasPay) : '—'}</td><td class="num">${x.secondPay ? money(x.secondPay) : '—'}</td><td class="num">${x.adjPay ? money(x.adjPay) : '—'}</td><td class="num"><b>${money(x.total)}</b></td></tr>`).join('')}
         <tr><td><b>Разом</b></td><td colspan="5"></td><td class="num"><b>${money(c.total)}</b></td></tr></table></div>
-        <p class="small muted">Оклад і доплати директора рахуються часткою за дні періоду (за весь місяць — повна сума). «% від букетів» — від букетів, на яких у Flora24 стоїть позначка з ім'ям флориста (як пишеться ім'я — у «Ставках»). «% від каси» — виручка магазину за день без Second Flowers. Бонуси за Б/У додаються кнопкою «Бонус або утримання».</p></div>
+        <p class="small muted">Оклад і доплати директора рахуються часткою за дні періоду (за весь місяць — повна сума). «% від букетів» — від букетів, на яких у Flora24 стоїть позначка з ім'ям флориста (як пишеться ім'я — у «Ставках»). «% від прийнятих замовлень» — від замовлень з позначкою імені адміністратора. Бонуси за Б/У додаються кнопкою «Бонус або утримання».</p></div>
       <div class="card" style="margin-top:12px"><h3>Зміни по днях</h3><p class="small muted">Натисніть на день, щоб відмітити, хто працював, і вписати суму букетів.</p>
         <div class="tw"><table><tr><th>День</th><th>На зміні</th><th class="num">Каса без Second</th><th class="num">Букети</th></tr>
         ${days.map(d => { const my = c.shifts.filter(x => x.day === d); const cash = Object.values(c.base[d] || {}).reduce((a, x) => a + (+x.cash || 0), 0); const bq = my.reduce((a, x) => a + (+x.bouquets_sum || 0), 0);
@@ -107,8 +106,8 @@ PAGES.payroll = {
         <label style="flex:1"><input type="checkbox" data-on ${x ? 'checked' : ''}> <b>${esc(s.name)}</b> <span class="small muted">${money(s.shift_rate)}${+s.pct && s.pct_base !== 'none' ? ` + ${s.pct}% ${PAY_BASE[s.pct_base]}` : ''}</span></label>
         ${shops ? `<select data-shop>${shops.map(o => `<option value="${o.id}" ${(x?.shop_id || S.shop) === o.id ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select>` : ''}
         ${s.pct_base === 'bouquets' ? `<input type="number" data-bq placeholder="Без позначки, ₴" title="Букети цього флориста, на яких у Flora24 немає позначки з ім'ям" style="width:130px" value="${x?.bouquets_sum ?? ''}">` : ''}
-        ${s.pct_base === 'cash' ? `<input type="number" data-cash placeholder="Каса: авто" style="width:120px" value="${x?.cash_sum ?? ''}" title="Порожньо — виручка магазину за день без Second Flowers">` : ''}</div>`; }).join('') || '<div class="muted">Немає працівників зі ставкою за зміну. Додайте їх у «Ставки».</div>'}
-      ${staff.some(s => s.pct_base === 'bouquets') ? `<p class="small muted" style="margin:10px 0 0">Букети за день у продажах: ${money(bqDay)}. Відсоток флориста рахується з продажів, де стоїть позначка з його ім'ям; поле «Без позначки» — лише для букетів, які забули позначити.</p>` : ''}
+        ${s.pct_base === 'cash' ? `<input type="number" data-cash placeholder="Без позначки, ₴" style="width:130px" value="${x?.cash_sum ?? ''}" title="Замовлення цього адміністратора, на яких у Flora24 немає позначки з ім'ям">` : ''}</div>`; }).join('') || '<div class="muted">Немає працівників зі ставкою за зміну. Додайте їх у «Ставки».</div>'}
+      ${staff.some(s => s.pct_base === 'bouquets') ? `<p class="small muted" style="margin:10px 0 0">Букети за день у продажах: ${money(bqDay)}. Відсоток флориста й адміністратора рахується з продажів, де стоїть позначка з його ім'ям; поле «Без позначки» — лише для букетів чи замовлень, які забули позначити.</p>` : ''}
       <div class="row" style="margin-top:14px"><span class="sp"></span><button class="p" data-save>Зберегти</button></div>`);
     $('[data-save]', m.el).onclick = async () => {
       const up = [], del = [];
