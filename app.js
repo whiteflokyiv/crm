@@ -12,6 +12,32 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const num = v => { const n = parseFloat(String(v ?? '').replace(',', '.').replace(/\s/g, '')); return isNaN(n) ? 0 : n; };
 const r2 = n => Math.round((+n || 0) * 100) / 100;
 const money = n => r2(n).toLocaleString('uk-UA', { maximumFractionDigits: 2 }) + ' ₴';
+
+// Реклама Meta: звідки курс гривні (функція meta-ads рахує курс на кожен день з витратами)
+function rateNote(ads) {
+  const s = ads.rate_sources || {}, parts = [];
+  if (s.mono) parts.push(`Монобанк, продаж — ${s.mono} дн.`);
+  if (s.mono_avg) parts.push(`середнє Монобанку з сусідніх днів — ${s.mono_avg} дн.`);
+  if (s.interbank) parts.push(`міжбанк, продаж — ${s.interbank} дн.`);
+  if (s.nbu) parts.push(`НБУ — ${s.nbu} дн.`);
+  return `${parts.length ? parts.join(', ') : 'Монобанк, продаж'}; середній курс $ ${ads.rate_usd}`;
+}
+// Нові переписки в Instagram за період по брендах реклами (бренд → Instagram-акаунт каналу)
+const AD_BRAND_IG = { 'White Flo': '@white.flo.kyiv', 'Broom Room': '@broom_room_flowers' };
+async function adLeads(from, to) {
+  try {
+    const chs = (await sb.from('channels').select('id,username')).data || [];
+    const next = new Date(to + 'T00:00:00Z'); next.setUTCDate(next.getUTCDate() + 1);
+    const { data, error } = await sb.from('conversations').select('channel_id').gte('created_at', from + 'T00:00:00+02:00').lt('created_at', next.toISOString().slice(0, 10) + 'T00:00:00+02:00').limit(5000);
+    if (error) return null;
+    const out = {};
+    for (const [brand, ig] of Object.entries(AD_BRAND_IG)) {
+      const ch = chs.find(c => (c.username || '').toLowerCase() === ig);
+      if (ch) out[brand] = data.filter(x => x.channel_id === ch.id).length;
+    }
+    return out;
+  } catch { return null; }
+}
 const qtyf = n => (+n || 0).toLocaleString('uk-UA', { maximumFractionDigits: 3 });
 const localDate = (d = new Date()) => { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 10); };
 const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return localDate(d); };
@@ -464,22 +490,23 @@ PAGES.dashboard = {
   // Лише власник і директор: виручка з окремо Second Flowers, витрати за категоріями, реклама Meta по брендах
   async period(box) {
     const shop = S.shops.length > 1 ? null : S.shop;   // головна власника — по всіх магазинах
-    const [r, ads] = await Promise.all([
+    const [r, ads, leads] = await Promise.all([
       q(sb.rpc('report', { p_from: this.from, p_to: this.to, p_shop: shop })),
       sb.functions.invoke('meta-ads', { body: { from: this.from, to: this.to } }).then(x => x.error ? { error: 'unavailable' } : x.data).catch(() => ({ error: 'unavailable' })),
+      adLeads(this.from, this.to),
     ]);
     if (!box.isConnected) return;
     const pf = profitOf(r), sc = secondOf(r);
     const accs = (ads && ads.accounts) || [];
     const adUah = accs.reduce((a, x) => a + (+x.spend_uah || 0), 0);
-    const byBrand = {}; accs.forEach(x => { if (x.error) return; const b = byBrand[x.brand] ||= { spend: 0, uah: 0, cur: x.currency, list: [] }; b.spend += +x.spend || 0; b.uah += +x.spend_uah || 0; b.list.push(x); });
+    const byBrand = {}; accs.forEach(x => { if (x.error) return; const b = byBrand[x.brand] ||= { spend: 0, uah: 0, cur: x.currency, list: [] }; b.spend += +x.spend || 0; b.uah += +x.spend_uah || 0; b.conv = (b.conv || 0) + (+x.conversations || 0); b.list.push(x); });
     const STATE = { running: ['g', 'Крутиться'], stopped: ['', 'Немає активних кампаній'], pay: ['e', 'Потрібна оплата'], off: ['e', 'Акаунт не працює'] };
     const adsHtml = ads?.error === 'no_token' || ads?.error === 'unavailable'
       ? `<div class="note">Реклама Meta ще не підключена до CRM. ${isOwner() ? 'Потрібні функція meta-ads у Supabase і токен Meta з правом читання реклами (META_TOKEN), див. README, оновлення 5.' : 'Підключає власник.'}</div>`
       : ads?.error ? `<div class="note bad">Не вдалося отримати дані реклами Meta: ${esc(ads.error)}</div>`
-      : `<div class="tw"><table><tr><th>Бренд</th><th class="num">Витрачено</th><th>Стан</th></tr>${Object.entries(byBrand).map(([b, v]) => `<tr><td><b>${esc(b)}</b>${v.list.length > 1 ? `<div class="small muted">${v.list.map(x => esc(x.name)).join(', ')}</div>` : ''}</td><td class="num">${v.spend.toFixed(2)} ${esc(v.cur || '')}${v.uah ? `<div class="small muted">≈ ${money(v.uah)}</div>` : ''}</td><td>${v.list.map(x => `<span class="tag ${STATE[x.state]?.[0] || ''}" title="${esc(x.name + ': ' + x.status)}">${STATE[x.state]?.[1] || esc(x.status)}</span>${x.state === 'pay' || x.state === 'off' ? `<div class="small muted">${esc(x.name)}: ${esc(x.status)}</div>` : ''}`).join(' ')}</td></tr>`).join('')}</table></div>
+      : `<div class="tw"><table><tr><th>Бренд</th><th class="num">Витрачено</th><th class="num" title="Скільки людей написали в Direct / Messenger після реклами (рахує Meta) і скільки коштувала одна така переписка">Переписки з реклами</th><th class="num" title="Нові люди, які вперше написали в Instagram бренду за цей період (бачить CRM, з реклами і без)">Нові в Direct</th><th>Стан</th></tr>${Object.entries(byBrand).map(([b, v]) => `<tr><td><b>${esc(b)}</b>${v.list.length > 1 ? `<div class="small muted">${v.list.map(x => esc(x.name)).join(', ')}</div>` : ''}</td><td class="num">${v.spend.toFixed(2)} ${esc(v.cur || '')}${v.uah ? `<div class="small muted">≈ ${money(v.uah)}</div>` : ''}</td><td class="num">${v.conv ? `<b>${v.conv}</b>${v.uah ? `<div class="small muted">${money(v.uah / v.conv)} за 1</div>` : ''}` : '0'}</td><td class="num">${leads?.[b] == null ? '<span class="muted">—</span>' : `<b>${leads[b]}</b>${v.uah && leads[b] ? `<div class="small muted">${money(v.uah / leads[b])} за 1</div>` : ''}`}</td><td>${v.list.map(x => `<span class="tag ${STATE[x.state]?.[0] || ''}" title="${esc(x.name + ': ' + x.status)}">${STATE[x.state]?.[1] || esc(x.status)}</span>${x.state === 'pay' || x.state === 'off' ? `<div class="small muted">${esc(x.name)}: ${esc(x.status)}</div>` : ''}`).join(' ')}</td></tr>`).join('')}</table></div>
         ${accs.some(x => x.error) ? `<div class="small muted">Не прочиталось: ${accs.filter(x => x.error).map(x => esc(x.brand + ' (' + x.id + ')')).join(', ')}</div>` : ''}
-        <p class="small muted">За даними Meta${ads?.rate_usd ? `, у гривнях за курсом ${ads.rate_source === 'mono' ? 'Монобанку (продаж)' : 'НБУ'} ${ads.rate_usd}` : ''}. Реклама тут лише відображається, CRM її не змінює.</p>`;
+        <p class="small muted">За даними Meta${ads?.rate_usd ? `, у гривнях за курсом на кожен день: ${rateNote(ads)}` : ''}. «Нові в Direct» — люди, які вперше написали в Instagram бренду (CRM бачить переписки з 10 грудня 2026). Реклама тут лише відображається, CRM її не змінює.</p>`;
     // Оренда по днях: місячна сума з налаштувань (settings.rent_monthly) ділиться на дні місяця, записана в «Витратах» оренда тут не рахується
     const rentM = +(S.settings.rent_monthly?.amount) || 0, isRent = c => /оренд|аренд/i.test(c || '');
     let exps = (r.expense_cats || []), expTotal = +r.expenses || 0, rentDays = 0, rentShare = 0;
