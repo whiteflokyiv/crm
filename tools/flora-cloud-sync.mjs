@@ -13,11 +13,30 @@ if (!FLORA_LOGIN || !FLORA_PASSWORD || !FLORA_SYNC_KEY) { console.log('Нема�
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ locale: 'en-US', timezoneId: 'Europe/Kyiv', viewport: { width: 1440, height: 900 } });
 const page = await ctx.newPage();
+const diag = async label => { // лише службові ознаки сторінки, без даних клієнтів
+  try {
+    const d = await page.evaluate(() => {
+      const t = s => String(s || '').replace(/\s+/g, ' ').trim().replace(/\d{3,}/g, '…').slice(0, 50);
+      const main = document.body.innerText || '';
+      return {
+        path: location.pathname,
+        h: [...document.querySelectorAll('h1,h2,h3,[role=heading]')].slice(0, 5).map(e => t(e.innerText)),
+        inputs: [...document.querySelectorAll('input')].slice(0, 6).map(i => (i.type || '') + ':' + t(i.name || i.placeholder || i.getAttribute('aria-label'))),
+        table: !!document.querySelector('table'),
+        showing: /Showing:/.test(main),
+        code: /verification|code|код|OTP/i.test(main),
+        lang: document.documentElement.lang,
+      };
+    });
+    console.log('[' + label + ']', JSON.stringify(d));
+  } catch (e) { console.log('[' + label + '] не вдалося прочитати сторінку'); }
+};
 const done = async code => { await browser.close(); process.exit(code); };
 
 try {
   await page.goto(BASE + '/orders', { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForTimeout(4000);
+  await diag('старт');
   const pass = page.locator('input[type=password]');
   if (await pass.count()) {
     console.log('Вхід у Flora24');
@@ -26,6 +45,7 @@ try {
     await pass.first().fill(FLORA_PASSWORD);
     await pass.first().press('Enter');
     await page.waitForTimeout(8000);
+    await diag('після входу');
     if (await page.locator('input[type=password]').count()) {
       console.log('Flora24 не прийняла вхід (неправильний логін чи пароль, або просить код підтвердження)');
       await done(2);
@@ -33,6 +53,7 @@ try {
     if (!/\/orders/.test(new URL(page.url()).pathname)) await page.goto(BASE + '/orders', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForTimeout(4000);
   }
+  await diag('перед синхронізацією');
   const code = readFileSync(new URL('../flora-sync.js', import.meta.url), 'utf8');
   console.log(await page.evaluate(code));
   console.log(await page.evaluate(k => window.__floraSyncStart(k), FLORA_SYNC_KEY));
@@ -43,6 +64,7 @@ try {
     if (b.step !== lastStep) { lastStep = b.step; console.log(Math.round((Date.now() - t0) / 1000) + 's · ' + String(b.step).replace(/\d{5,}/g, '…').slice(0, 60)); }
     if (b.status !== 'running') break;
   }
+  if (b && b.status !== 'done') await diag('після помилки');
   const r = b && b.result || {};
   const counts = Object.fromEntries(Object.entries(r).filter(([, v]) => typeof v === 'number' || typeof v === 'boolean'));
   console.log('Стан:', b && b.status, '· тривалість, с:', b && b.took, '· помилок у розділах:', (b && b.errors || []).length, '· результат:', JSON.stringify(counts));
