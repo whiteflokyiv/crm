@@ -4,14 +4,34 @@
 // Flora24 лише читається. Репозиторій публічний, тому в журнал пишемо тільки стан і лічильники, без даних клієнтів.
 // Секрети (Settings → Secrets and variables → Actions): FLORA_LOGIN, FLORA_PASSWORD, FLORA_SYNC_KEY.
 import { chromium } from 'playwright';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { createHash, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 
 const { FLORA_LOGIN, FLORA_PASSWORD, FLORA_SYNC_KEY } = process.env;
 const BASE = 'https://my.flora24.online';
 if (!FLORA_LOGIN || !FLORA_PASSWORD || !FLORA_SYNC_KEY) { console.log('Немає секретів FLORA_LOGIN, FLORA_PASSWORD або FLORA_SYNC_KEY: синхронізацію пропущено'); process.exit(0); }
 
+// Стан браузера (вхід і пристрій) між запусками: шифруємо AES-256-GCM ключем із FLORA_SYNC_KEY,
+// бо кеш публічного репозиторію не має бути читабельним без секретів.
+const STATE = '.flora-state.enc', AES = createHash('sha256').update('flora-state:' + FLORA_SYNC_KEY).digest();
+const loadState = () => {
+  if (!existsSync(STATE)) return undefined;
+  try {
+    const b = readFileSync(STATE), d = createDecipheriv('aes-256-gcm', AES, b.subarray(0, 12));
+    d.setAuthTag(b.subarray(12, 28));
+    return JSON.parse(Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8'));
+  } catch { console.log('Збережений стан не прочитався, починаємо з нуля'); return undefined; }
+};
+const saveState = async () => {
+  const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', AES, iv);
+  const enc = Buffer.concat([c.update(JSON.stringify(await ctx.storageState()), 'utf8'), c.final()]);
+  writeFileSync(STATE, Buffer.concat([iv, c.getAuthTag(), enc]));
+};
+const saved = loadState();
+console.log(saved ? 'Є збережений вхід' : 'Збереженого входу немає');
+
 const browser = await chromium.launch();
-const ctx = await browser.newContext({ locale: 'en-US', timezoneId: 'Europe/Kyiv', viewport: { width: 1440, height: 900 } });
+const ctx = await browser.newContext({ locale: 'en-US', timezoneId: 'Europe/Kyiv', viewport: { width: 1440, height: 900 }, storageState: saved });
 const page = await ctx.newPage();
 const diag = async label => { // лише службові ознаки сторінки, без даних клієнтів
   try {
@@ -27,7 +47,6 @@ const diag = async label => { // лише службові ознаки стор
         code: /verification|code|код|OTP/i.test(main),
         lang: document.documentElement.lang,
         buttons: [...document.querySelectorAll('button')].slice(0, 8).map(b => t(b.innerText)),
-        text: /Register Device/.test(main) ? t(main.slice(main.indexOf('Register Device'))).length && String(main.slice(main.indexOf('Register Device'), main.indexOf('Register Device') + 400)).replace(/\s+/g, ' ').replace(/\d{3,}/g, '…') : '',
       };
     });
     console.log('[' + label + ']', JSON.stringify(d));
@@ -55,7 +74,24 @@ try {
     if (!/\/orders/.test(new URL(page.url()).pathname)) await page.goto(BASE + '/orders', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForTimeout(4000);
   }
+  // Флора пускає лише зареєстровані пристрої. Власник дозволив один пристрій «CRM облако» з доступом до White Flo (12.12.2026).
+  if (await page.getByText('This device needs to be registered').count()) {
+    const boxes = page.locator('input[type=checkbox]');
+    const labels = await page.evaluate(() => [...document.querySelectorAll('input[type=checkbox]')].map(i => ((i.closest('label') || i.parentElement || {}).innerText || '').trim()));
+    console.log('Реєстрація пристрою «CRM облако», місця:', JSON.stringify(labels));
+    if (await boxes.count() !== 1 || !/White Flo/i.test(labels[0] || '')) { console.log('Місця не такі, як очікувалось: пристрій не реєструю'); await done(5); }
+    await page.locator('input[type=text]').first().fill('CRM облако');
+    if (!(await boxes.first().isChecked())) await boxes.first().check({ force: true });
+    await page.getByRole('button', { name: 'Register Device' }).click();
+    await page.waitForTimeout(8000);
+    await diag('після реєстрації');
+    if (await page.getByText('This device needs to be registered').count()) { console.log('Флора не прийняла реєстрацію пристрою'); await done(5); }
+    await saveState();
+    if (!/\/orders/.test(new URL(page.url()).pathname)) await page.goto(BASE + '/orders', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.waitForTimeout(4000);
+  }
   await diag('перед синхронізацією');
+  console.log('Ключі сховища сторінки:', JSON.stringify(await page.evaluate(() => Object.keys(localStorage))));
   const code = readFileSync(new URL('../flora-sync.js', import.meta.url), 'utf8');
   console.log(await page.evaluate(code));
   console.log(await page.evaluate(k => window.__floraSyncStart(k), FLORA_SYNC_KEY));
@@ -70,6 +106,7 @@ try {
   const r = b && b.result || {};
   const counts = Object.fromEntries(Object.entries(r).filter(([, v]) => typeof v === 'number' || typeof v === 'boolean'));
   console.log('Стан:', b && b.status, '· тривалість, с:', b && b.took, '· помилок у розділах:', (b && b.errors || []).length, '· результат:', JSON.stringify(counts));
+  await saveState();
   await done(b && b.status === 'done' ? 0 : 3);
 } catch (e) {
   console.log('Помилка запуску:', String(e && e.message || e).split('\n')[0].slice(0, 200));
