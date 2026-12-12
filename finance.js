@@ -58,12 +58,27 @@ PAGES.finance = {
       <label class="f">Дата<input id="ed" type="date" value="${localDate()}"></label><label class="f">Спосіб<select id="em">${optKV(PAY, 'cash')}</select></label>
       <label class="f">Коментар<input id="en"></label></div><button class="p" style="margin-top:12px" id="eadd">${ic('plus', 'sm')} Додати витрату</button></div>
       <div class="card tw" style="margin-top:10px"><table><tr><th>Дата</th><th>Категорія</th><th>Коментар</th><th>Спосіб</th><th class="num">Сума</th><th></th></tr>
-      ${rows.map(e => { const c = cats.find(c => c.id === e.category_id); return `<tr><td style="white-space:nowrap">${dd(e.date)}</td><td>${esc(c?.name || '')}${c?.is_payout ? ' <span class="tag g">не витрата</span>' : ''}</td><td>${esc(e.note || '')}</td><td>${PAY[e.method] || ''}</td><td class="num">${money(e.amount)}</td><td class="num">${e.external_ref ? '<span class="tag g">Flora24</span>' : `<button class="s i d" aria-label="Видалити" onclick="PAGES.finance.delExp('${e.id}')">${ic('trash-2', 'sm')}</button>`}</td></tr>`; }).join('')}
-      <tr><td colspan="4"><b>Витрати разом</b>${payout ? `<div class="small muted">ще ${money(payout)} — не витрати (видача власникам, списання, враховані документами)</div>` : ''}</td><td class="num"><b>${money(total - payout)}</b></td><td></td></tr></table></div>${hidBuy ? `<p class="small muted">Закупівлі (${hidBuy}) бачать власник і директор.</p>` : ''}`;
+      ${rows.map(e => { const c = cats.find(c => c.id === e.category_id); return `<tr><td style="white-space:nowrap">${dd(e.date)}</td><td>${esc(c?.name || '')}${c?.is_payout ? ' <span class="tag g">не витрата</span>' : ''}</td><td>${esc(e.note || '')}</td><td>${PAY[e.method] || ''}</td><td class="num">${money(e.amount)}</td><td class="num" style="white-space:nowrap">${e.external_ref ? '<span class="tag g">Flora24</span>' : isManager() ? `<button class="s i" aria-label="Змінити" onclick="PAGES.finance.editExp('${e.id}')">${ic('pencil', 'sm')}</button> <button class="s i d" aria-label="Видалити" onclick="PAGES.finance.delExp('${e.id}')">${ic('trash-2', 'sm')}</button>` : ''}</td></tr>`; }).join('')}
+      <tr><td colspan="4"><b>Витрати разом</b>${payout ? `<div class="small muted">ще ${money(payout)} — не витрати (видача власникам, списання, враховані документами)</div>` : ''}</td><td class="num"><b>${money(total - payout)}</b></td><td></td></tr></table></div>${hidBuy ? `<p class="small muted">Закупівлі (${hidBuy}) бачать власник і директор.</p>` : ''}${isManager() ? '' : '<p class="small muted">Змінити чи видалити витрату можуть лише власник і директор.</p>'}`;
+    this._exp = { rows, cats };
     $('#eadd').onclick = async () => {
       if (!num($('#ea').value)) return toast('Вкажіть суму', 'err');
       await q(sb.from('expenses').insert({ shop_id: S.shop, category_id: $('#ec').value || null, amount: num($('#ea').value), date: $('#ed').value, method: $('#em').value, note: $('#en').value, created_by: S.user.id }));
       toast('Додано'); route();
+    };
+  },
+  // змінити витрату: лише власник і директор (у базі теж)
+  editExp(id) {
+    const { rows, cats } = this._exp || {}; const e = (rows || []).find(x => x.id === id); if (!e) return;
+    const m = modal('Змінити витрату', `<div class="form">
+      <label class="f">Категорія<select id="xc">${opt(cats, e.category_id || '')}</select></label><label class="f">Сума<input id="xa" type="number" value="${e.amount}"></label>
+      <label class="f">Дата<input id="xd" type="date" value="${e.date}"></label><label class="f">Спосіб<select id="xm">${optKV(PAY, e.method || 'cash')}</select></label>
+      <label class="f">Коментар<input id="xn" value="${esc(e.note || '')}"></label></div>
+      <div class="row" style="margin-top:14px"><span class="sp"></span><button class="p" id="xok">Зберегти</button></div>`);
+    $('#xok', m.el).onclick = async () => {
+      if (!num($('#xa', m.el).value)) return toast('Вкажіть суму', 'err');
+      await q(sb.from('expenses').update({ category_id: $('#xc', m.el).value || null, amount: num($('#xa', m.el).value), date: $('#xd', m.el).value, method: $('#xm', m.el).value, note: $('#xn', m.el).value }).eq('id', id));
+      m.close(); toast('Збережено'); route();
     };
   },
   async delExp(id) { if (await confirmBox('Видалити витрату?', { ok: 'Видалити', danger: true })) { await q(sb.from('expenses').delete().eq('id', id)); route(); } },

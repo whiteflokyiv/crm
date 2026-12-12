@@ -545,6 +545,10 @@ PAGES.dashboard = {
     // Оренда по днях: місячна сума з налаштувань (settings.rent_monthly) ділиться на дні місяця, записана в «Витратах» оренда тут не рахується
     const rentM = +(S.settings.rent_monthly?.amount) || 0, isRent = c => /оренд|аренд/i.test(c || '');
     let exps = (r.expense_cats || []), expTotal = +r.expenses || 0, rentDays = 0, rentShare = 0;
+    // логістичних витрат у магазинів немає: категорію з Flora24 тут не показуємо і не рахуємо
+    const isHidden = c => /логіст/i.test(c || '');
+    const hidden = exps.filter(e => isHidden(e.cat)).reduce((a, e) => a + +e.amount, 0);
+    if (hidden) { exps = exps.filter(e => !isHidden(e.cat)); expTotal -= hidden; }
     if (rentM) {
       for (let d = this.from; d <= this.to; d = addDays(d, 1)) { const y = +d.slice(0, 4), m = +d.slice(5, 7); rentShare += rentM / new Date(y, m, 0).getDate(); rentDays++; }
       rentShare = Math.round(rentShare * 100) / 100;

@@ -200,3 +200,12 @@ begin
 end $$;
 revoke all on function unmarked_sales(date) from public, anon;
 grant execute on function unmarked_sales(date) to authenticated;
+
+-- 9. Витрати: додавати можуть усі співробітники, змінювати й видаляти — лише власник і директор
+drop policy if exists staff_write on expenses;
+drop policy if exists staff_insert on expenses;
+drop policy if exists manager_change on expenses;
+drop policy if exists manager_delete on expenses;
+create policy staff_insert on expenses for insert to authenticated with check (is_staff());
+create policy manager_change on expenses for update to authenticated using (is_manager()) with check (is_manager());
+create policy manager_delete on expenses for delete to authenticated using (is_manager());
