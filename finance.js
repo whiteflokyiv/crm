@@ -16,7 +16,7 @@ PAGES.finance = {
     try { tot = await q(sb.rpc('report', { p_from: this.from, p_to: this.to, p_shop: S.shop })); }
     catch { tot = { revenue: ok.reduce((a, r) => a + +r.total, 0), cost: ok.reduce((a, r) => a + +r.cost_total, 0), checks: ok.length, no_cost: 0 }; }
     const rev = +tot.revenue, checks = +tot.checks, pf = profitOf(tot), gross = pf.gross;
-    box.innerHTML = `<div class="grid g4"><div class="card kpi"><div class="v">${money(rev)}</div><div class="l">Виручка</div></div><div class="card kpi"><div class="v">${checks}</div><div class="l">Чеків, середній ${money(checks ? rev / checks : 0)}</div></div>
+    box.innerHTML = `<div class="grid g4"><div class="card kpi hero"><div class="v">${money(rev)}</div><div class="l">Виручка всього</div></div>${tot.by_channel ? secondCards(tot) : ''}<div class="card kpi"><div class="v">${checks}</div><div class="l">Чеків, середній ${money(checks ? rev / checks : 0)}</div></div>
       <div class="card kpi"><div class="v">${gross == null ? '—' : (pf.partial ? '≈ ' : '') + money(gross)}</div><div class="l">${gross == null ? 'Валовий прибуток: собівартість невідома' : `Валовий прибуток${pf.partial ? ', оцінка' : ''}${pf.margin != null && rev ? ` (${Math.round(100 * pf.margin)}%)` : ''}`}</div></div></div>
       ${pf.note ? `<div class="note" style="margin-top:10px">${pf.note}</div>` : ''}
       ${rows.length >= 4000 ? '<div class="note" style="margin-top:10px">У списку нижче — останні 4000 продажів за період. Підсумки вгорі пораховано за весь період повністю.</div>' : ''}
@@ -116,6 +116,19 @@ function profitOf(r) {
   return { gross, partial, margin: margin == null ? null : !partial && r.revenue ? (r.revenue - r.cost) / r.revenue : margin, note, grossKnown, known };
 }
 
+// Second Flowers (Б/У): продажі з каналом second_flowers (позначка «Second» / «Б/У» у Flora24 або канал у касі CRM).
+// r — відповідь report: { revenue, checks, by_channel }
+function secondOf(r) {
+  const x = (r.by_channel || []).find(c => c.channel === 'second_flowers') || {};
+  const rev = +x.revenue || 0, checks = +x.checks || 0, all = +r.revenue || 0;
+  return { rev, checks, rest: all - rev, restChecks: (+r.checks || 0) - checks, pct: all ? Math.round(1000 * rev / all) / 10 : 0 };
+}
+function secondCards(r) {
+  const sc = secondOf(r);
+  return `<div class="card kpi"><div class="v">${money(sc.rev)}</div><div class="l">з них Second Flowers (Б/У): ${sc.checks} чек., ${sc.pct}%</div></div>
+      <div class="card kpi"><div class="v">${money(sc.rest)}</div><div class="l">Без Second Flowers: ${sc.restChecks} чек.</div></div>`;
+}
+
 /* ===== Аналітика ===== */
 PAGES.analytics = {
   from: addDays(localDate(), -29), to: localDate(), allShops: false, days: 14, cover: 7,
@@ -135,7 +148,8 @@ PAGES.analytics = {
     const approx = pf.partial ? '≈ ' : '';
     const bars = (list, lk, vk, fmt = money, lbl = x => x) => { const mx = Math.max(...list.map(x => +x[vk]), 1); return `<div class="bars">${list.map(x => `<div class="b"><span class="lbl" title="${esc(lbl(x[lk]))}">${esc(lbl(x[lk]))}</span><span class="bar" style="width:${Math.max(2, 60 * x[vk] / mx)}%"></span><span>${fmt(x[vk])}</span></div>`).join('') || '<span class="muted">—</span>'}</div>`; };
     $('#ab', el).innerHTML = `<div class="grid g4">
-      <div class="card kpi hero"><div class="v">${money(r.revenue)}</div><div class="l">Виручка</div></div>
+      <div class="card kpi hero"><div class="v">${money(r.revenue)}</div><div class="l">Виручка всього</div></div>
+      ${secondCards(r)}
       <div class="card kpi"><div class="v">${r.checks}</div><div class="l">Чеків</div></div>
       <div class="card kpi"><div class="v">${money(r.avg_check)}</div><div class="l">Середній чек</div></div>
       <div class="card kpi"><div class="v">${gross == null ? '—' : approx + money(gross)}</div><div class="l">${gross == null ? 'Валовий прибуток: собівартість невідома' : `Валовий прибуток${pf.partial ? ', оцінка' : ''} (${Math.round(100 * pf.margin)}%)`}</div></div>
@@ -162,7 +176,7 @@ PAGES.analytics = {
   },
   copyTg() {
     const r = this._r; const pf = profitOf(r), gross = pf.gross, ap = pf.partial ? '≈ ' : '';
-    copy(`📊 Звіт ${dd(this.from)}–${dd(this.to)}${this.allShops ? '' : ' · ' + shopName(S.shop)}\n💰 Виручка: ${money(r.revenue)}\n🧾 Чеків: ${r.checks}, середній ${money(r.avg_check)}\n📈 Валовий прибуток: ${gross == null ? 'собівартість невідома' : ap + money(gross)}\n🥀 Списання: ${money(r.writeoff_cost)}\n💸 Витрати: ${money(r.expenses)}\n✅ Чистий: ${gross == null || this._noExp ? '— (дані неповні)' : ap + money(gross - r.writeoff_cost - r.expenses - (+r.fees || 0))}${pf.partial ? '\n(оцінка: у частини продажів собівартість невідома)' : ''}\n\n🔝 Топ:\n${r.top_products.slice(0, 5).map((p, i) => `${i + 1}. ${p.name} — ${money(p.revenue)}`).join('\n')}`);
+    copy(`📊 Звіт ${dd(this.from)}–${dd(this.to)}${this.allShops ? '' : ' · ' + shopName(S.shop)}\n💰 Виручка всього: ${money(r.revenue)}\n♻️ з них Second Flowers (Б/У): ${money(secondOf(r).rev)} (${secondOf(r).checks} чек.)\n🌸 Без Second: ${money(secondOf(r).rest)}\n🧾 Чеків: ${r.checks}, середній ${money(r.avg_check)}\n📈 Валовий прибуток: ${gross == null ? 'собівартість невідома' : ap + money(gross)}\n🥀 Списання: ${money(r.writeoff_cost)}\n💸 Витрати: ${money(r.expenses)}\n✅ Чистий: ${gross == null || this._noExp ? '— (дані неповні)' : ap + money(gross - r.writeoff_cost - r.expenses - (+r.fees || 0))}${pf.partial ? '\n(оцінка: у частини продажів собівартість невідома)' : ''}\n\n🔝 Топ:\n${r.top_products.slice(0, 5).map((p, i) => `${i + 1}. ${p.name} — ${money(p.revenue)}`).join('\n')}`);
   },
   csv() { downloadCSV(`zvit-${this.from}-${this.to}.csv`, [['Дата', 'Виручка', 'Прибуток', 'Чеків'], ...this._r.by_day.map(d => [d.d, d.revenue, d.profit, d.checks])]); },
   async restock(box, shop) {
